@@ -13,6 +13,8 @@ add_executable(harddeck_tests
     test_math.cpp
     test_concurrency.cpp
     test_instruments.cpp
+    test_sim_replay.cpp
+    test_aircraft.cpp
 )
 target_link_libraries(harddeck_tests PRIVATE harddeck_sim Catch2::Catch2WithMain)
 
@@ -28,3 +30,9 @@ add_test(NAME headless_determinism
         -DEXE=$<TARGET_FILE:harddeck>
         -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/determinism.cmake)
+
+add_test(NAME replay_determinism
+    COMMAND ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:harddeck>
+        -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/replay.cmake)
