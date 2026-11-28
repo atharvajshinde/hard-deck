@@ -1,0 +1,98 @@
+cmake_minimum_required(VERSION 3.24)
+project(HardDeck VERSION 0.1.0 LANGUAGES CXX C)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(HARDDECK_NATIVE "Tune for the build machine's CPU (-march=native). Non-portable binary." OFF)
+option(HARDDECK_BUILD_LAUNCHER "Build the Qt6 launcher" ON)
+option(HARDDECK_BUILD_TESTS "Build unit and validation tests" ON)
+option(HARDDECK_SANITIZE "Build with AddressSanitizer + UBSan" OFF)
+
+# ---------------------------------------------------------------------------
+# Shared compile settings
+#   * No -ffast-math: the simulation must be deterministic and NaNs must surface.
+#   * -ffp-contract=off: no silent FMA fusion, so results match across CPUs/compilers.
+# ---------------------------------------------------------------------------
+add_library(harddeck_options INTERFACE)
+target_compile_options(harddeck_options INTERFACE
+    -Wall -Wextra -Wpedantic -Werror=return-type
+    -ffp-contract=off
+)
+if(HARDDECK_NATIVE)
+    target_compile_options(harddeck_options INTERFACE -march=native)
+endif()
+if(HARDDECK_SANITIZE)
+    target_compile_options(harddeck_options INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(harddeck_options INTERFACE -fsanitize=address,undefined)
+endif()
+
+find_package(Threads REQUIRED)
+find_package(OpenGL REQUIRED)
+find_package(SDL3 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
+
+# ---------------------------------------------------------------------------
+# harddeck_sim: everything that runs without a window (physics, systems, weapons).
+# Linked by the game, the headless runner and the tests.
+# ---------------------------------------------------------------------------
+add_library(harddeck_sim STATIC
+    src/core/Atmosphere.cpp
+    src/core/RigidBody6DOF.cpp
+    src/systems/PhysicalInstruments.cpp
+    src/systems/EngineThermodynamics.cpp
+    src/systems/ElectricalHydraulicNetwork.cpp
+    src/combat/WeaponsSystem.cpp
+)
+target_include_directories(harddeck_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(harddeck_sim PUBLIC harddeck_options Threads::Threads)
+
+# ---------------------------------------------------------------------------
+# Shaders: data/shaders/* are embedded into a generated translation unit.
+# ---------------------------------------------------------------------------
+set(SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/data/shaders)
+file(GLOB SHADER_SOURCES CONFIGURE_DEPENDS
+    ${SHADER_DIR}/*.vert ${SHADER_DIR}/*.frag ${SHADER_DIR}/*.comp ${SHADER_DIR}/*.glsl)
+set(EMBEDDED_SHADERS_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedShaders.cpp)
+add_custom_command(
+    OUTPUT ${EMBEDDED_SHADERS_CPP}
+    COMMAND ${CMAKE_COMMAND} -DSHADER_DIR=${SHADER_DIR} -DOUTPUT=${EMBEDDED_SHADERS_CPP}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake
+    DEPENDS ${SHADER_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake
+    COMMENT "Embedding GLSL shaders"
+    VERBATIM
+)
+
+# ---------------------------------------------------------------------------
+# Game executable
+# ---------------------------------------------------------------------------
+add_executable(harddeck
+    src/main.cpp
+    src/render/GLContext.cpp
+    src/render/CockpitMeshRenderer.cpp
+    src/render/ShaderLibrary.cpp
+    src/audio/SimAudio.cpp
+    ${EMBEDDED_SHADERS_CPP}
+)
+target_link_libraries(harddeck PRIVATE
+    harddeck_sim
+    OpenGL::GL
+    SDL3::SDL3
+    PkgConfig::EPOXY
+)
+
+if(HARDDECK_BUILD_LAUNCHER)
+    add_subdirectory(launcher)
+endif()
+
+if(HARDDECK_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

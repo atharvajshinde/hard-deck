@@ -1,0 +1,23 @@
+# Build output
+build/
+out/
+.cache/
+compile_commands.json
+
+# Local scratch / screenshots
+scratch/
+*.tga
+
+# Local Claude Code instructions & settings (kept out of the repo by request)
+CLAUDE.md
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Git worktrees for parallel sessions (inside the repo so they inherit the local CLAUDE.md)
+.worktrees/
+.claude/worktrees/
+
+# Editors
+.vscode/
+.idea/
+*.swp
