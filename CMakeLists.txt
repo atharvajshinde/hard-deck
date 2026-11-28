@@ -50,6 +50,11 @@ add_library(harddeck_sim STATIC
     src/systems/EngineThermodynamics.cpp
     src/systems/ElectricalHydraulicNetwork.cpp
     src/combat/WeaponsSystem.cpp
+    src/sim/Aircraft.cpp
+    src/sim/SimWorld.cpp
+    src/sim/SimThread.cpp
+    src/sim/InputRecording.cpp
+    src/sim/InputScript.cpp
 )
 target_include_directories(harddeck_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(harddeck_sim PUBLIC harddeck_options Threads::Threads)
