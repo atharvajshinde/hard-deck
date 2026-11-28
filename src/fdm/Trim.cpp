@@ -1,6 +1,7 @@
 #include "fdm/Trim.hpp"
 
 #include "core/Atmosphere.hpp"
+#include "fdm/F100Engine.hpp"
 
 #include <array>
 #include <cmath>
@@ -8,12 +9,19 @@
 namespace Fdm {
 namespace {
 
-using Vec = std::array<double, 3>;  // {alpha, elevator, thrust/weight}
+using Vec = std::array<double, 3>;  // {alpha, elevator, thrust/weight or throttle}
 
 struct Ctx {
     const AeroModel& model;
     double rho, vt, gamma, xcg, weight;
+    bool engine;
+    double altitude_m, mach;
 };
+
+double thrustOverWeight(const Ctx& c, double x2) {
+    if (!c.engine) return x2;
+    return F100::thrustN(F100::commandedPower(x2), c.altitude_m, c.mach) / c.weight;
+}
 
 // Normalised steady-state residuals: body X and Z force balance / weight, and Cm.
 Vec residual(const Ctx& c, const Vec& x) {
@@ -25,7 +33,7 @@ Vec residual(const Ctx& c, const Vec& x) {
     in.xcg = c.xcg;
     const AeroOutput a = c.model.evaluate(in);
     const double theta = x[0] + c.gamma;
-    return {a.force_N.x / c.weight + x[2] - std::sin(theta),
+    return {a.force_N.x / c.weight + thrustOverWeight(c, x[2]) - std::sin(theta),
             a.force_N.z / c.weight + std::cos(theta),
             a.coeff.Cm};
 }
@@ -60,12 +68,13 @@ bool solve3(std::array<Vec, 3> A, Vec b, Vec& out) {
 } // namespace
 
 TrimResult trimLevel(const AeroModel& model, const TrimRequest& req) {
-    const double rho = req.rho_override > 0.0
-                           ? req.rho_override
-                           : Core::Environment::StandardAtmosphere1976::evaluate(req.altitude_m).density_kgm3;
-    const Ctx c{model, rho, req.vt_ms, req.gamma_rad, req.xcg, model.data().mass_kg * Core::Math::G0};
+    const auto atmo = Core::Environment::StandardAtmosphere1976::evaluate(req.altitude_m);
+    const double rho = req.rho_override > 0.0 ? req.rho_override : atmo.density_kgm3;
+    const double mass = req.mass_kg > 0.0 ? req.mass_kg : model.data().mass_kg;
+    const Ctx c{model, rho, req.vt_ms, req.gamma_rad, req.xcg, mass * Core::Math::G0,
+                req.solveThrottle, req.altitude_m, req.vt_ms / atmo.speed_of_sound_ms};
 
-    Vec x{0.05, 0.0, 0.05};
+    Vec x{0.05, 0.0, req.solveThrottle ? 0.3 : 0.05};
     Vec r = residual(c, x);
     TrimResult res;
     constexpr int kMaxIter = 50;
@@ -98,7 +107,8 @@ TrimResult trimLevel(const AeroModel& model, const TrimRequest& req) {
     res.converged = res.residual <= 1e-9;
     res.alpha_rad = x[0];
     res.elevator_rad = x[1];
-    res.thrust_N = x[2] * c.weight;
+    res.thrust_N = thrustOverWeight(c, x[2]) * c.weight;
+    res.throttle = req.solveThrottle ? x[2] : 0.0;
     res.theta_rad = x[0] + req.gamma_rad;
     return res;
 }
