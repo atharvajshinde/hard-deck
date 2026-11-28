@@ -17,6 +17,10 @@ layout(std140, binding = 0) uniform PerFrameData {
     vec4 uSunDirNED;
     vec4 uDroneParams;
     vec4 uPlayerPosNED;
+    vec4 uCamRight;
+    vec4 uCamUp;
+    vec4 uCamFwd;
+    vec4 uStandby;
 };
 
 out vec3 vFragCockpitPos;

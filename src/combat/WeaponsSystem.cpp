@@ -5,8 +5,8 @@
 namespace Combat {
 
 namespace {
-constexpr double G_ACCEL = 9.80665;
-constexpr double DRAG_COEFF_BALLISTIC = 5.2e-4; // 1/m
+constexpr double G_ACCEL = Gun::G_ACCEL;
+constexpr double DRAG_COEFF_BALLISTIC = Gun::DRAG_COEFF_PER_M;
 constexpr float DRONE_COLLISION_RADIUS = 4.8f;
 } // namespace
 
@@ -47,14 +47,14 @@ void WeaponsSystem::spawnTracer(const Core::Math::SimulationState& playerSim) no
             round.pos = playerSim.ned_position + playerSim.attitude.rotate(muzzleBody);
 
             constexpr double CONVERGENCE_DIST = 350.0;
-            double vLateral = -lateral * (1030.0 / CONVERGENCE_DIST);
+            double vLateral = -lateral * (Gun::MUZZLE_VELOCITY_MS / CONVERGENCE_DIST);
             // Converge along 40 mil depressed boresight line at 350m convergence distance
-            double vVertical = 0.0385 * 1030.0;
+            double vVertical = Gun::BORE_DEPRESSION * Gun::MUZZLE_VELOCITY_MS;
 
             float dispY = nextRandomFloat() * 0.8f;
             float dispZ = nextRandomFloat() * 0.8f;
             Core::Math::Vec3 vMuzzleBody{
-                1030.0,
+                Gun::MUZZLE_VELOCITY_MS,
                 vLateral + static_cast<double>(dispY),
                 vVertical + static_cast<double>(dispZ)
             };

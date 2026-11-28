@@ -1,8 +1,11 @@
 #pragma once
 #include "core/MathTypes.hpp"
 #include "systems/PhysicalInstruments.hpp"
-#include "render/OpticalReflectorSight.hpp"
 #include "render/FontAtlasData.hpp"
+#include "render/HeadLook.hpp"
+#include "render/HudRenderer.hpp"
+#include "avionics/CautionPanel.hpp"
+#include "avionics/HudSymbology.hpp"
 #include "combat/WeaponsSystem.hpp"
 #include <epoxy/gl.h>
 #include <array>
@@ -20,7 +23,7 @@ struct TextVertex {
 struct FlightHudTelemetry {
     bool sasActive{true};
     bool autoLevelActive{false};
-    bool showHud{true};
+    bool showHelp{true};      // one-line key reference along the top of the screen
     float throttlePct{75.0f};
     float stickPitch{0.0f};
     float stickRoll{0.0f};
@@ -55,6 +58,23 @@ struct alignas(16) PerFrameUBOData {
     float sunDirNED[4]{0.55f, 0.40f, -0.73f, 0.0f};           // 16 bytes (offset 240) - sun in fixed NED Earth frame
     float droneParams[4]{0.0f, 0.0f, 0.0f, 0.0f};             // 16 bytes (offset 256) - hit flash, health, etc.
     float playerPosNED[4]{0.0f, 0.0f, 0.0f, 0.0f};            // 16 bytes (offset 272) - player X_North, Y_East, Z_Down, speed
+    float camRight[4]{1.0f, 0.0f, 0.0f, 0.0f};                // 16 bytes (offset 288) - free-look camera basis (cockpit space)
+    float camUp[4]{0.0f, 1.0f, 0.0f, 0.0f};                   // 16 bytes (offset 304)
+    float camFwd[4]{0.0f, 0.0f, -1.0f, 0.52f};                // 16 bytes (offset 320) - w = tan(fovY/2)
+    float standby[4]{0.0f, 0.0f, 0.0f, 0.0f};                 // 16 bytes (offset 336) - standby ADI pitch, roll
+};
+
+// Instruments on the main panel. Values are the gauge-face IDs used by data/shaders/cockpit.frag.
+enum class GaugeId : uint8_t {
+    Asi = 1, StandbyAdi = 2, Altimeter = 3, Vvi = 4, Rpm = 5, Ftit = 6,
+    Fuel = 7, HydA = 8, HydB = 9, Elec = 10, Fan = 11
+};
+inline constexpr std::size_t GAUGE_COUNT = 11;
+
+struct GaugeLayout {
+    GaugeId id;
+    float x, y;          // centre on the panel face (cockpit space, z = PANEL_Z)
+    const char* label;
 };
 
 struct alignas(64) InstrumentTransformUBOData {
@@ -75,10 +95,14 @@ public:
         const Core::Math::SimulationState& sim,
         const Systems::Avionics::CockpitPanelSnapshot& panel,
         const Combat::WeaponsRenderSnapshot& weapons,
-        const Core::Math::Vec3& pilotHeadOffset,
+        const HeadLook& look,
         float aspect,
-        const FlightHudTelemetry& hud = {}
+        const FlightHudTelemetry& hud,
+        const Avionics::HudFrame& hudFrame,
+        const Avionics::CautionPanel& cautions
     ) noexcept;
+
+    static constexpr float FOV_Y_DEG = 55.0f;
 
 private:
     void buildProceduralCockpitGeometry() noexcept;
@@ -94,10 +118,10 @@ private:
     GLuint m_needleIBO{0};
     GLsizei m_needleIndexCount{0};
 
-    GLuint m_sightVAO{0};
-    GLuint m_sightVBO{0};
-    GLuint m_sightIBO{0};
-    GLsizei m_sightIndexCount{0};
+    GLuint m_combinerVAO{0};
+    GLuint m_combinerVBO{0};
+    GLuint m_combinerIBO{0};
+    GLsizei m_combinerIndexCount{0};
 
     GLuint m_worldVAO{0};
 
@@ -122,7 +146,7 @@ private:
 
     GLuint m_cockpitProg{0};
     GLuint m_needleProg{0};
-    GLuint m_sightProg{0};
+    GLuint m_combinerProg{0};
     GLuint m_worldProg{0};
     GLuint m_droneProg{0};
     GLuint m_tracerProg{0};
@@ -133,7 +157,7 @@ private:
     GLuint m_textVBO{0};
     GLuint m_fontTexture{0};
 
-    std::array<Core::Math::Vec3, Systems::Avionics::MAX_COCKPIT_NEEDLES> m_dialCenters{};
+    HudRenderer m_hud{};
 };
 
 } // namespace Render

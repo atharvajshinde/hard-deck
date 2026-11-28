@@ -9,6 +9,14 @@ namespace Combat {
 constexpr size_t MAX_TRACERS = 512;
 constexpr size_t MAX_EXPLOSION_PARTICLES = 128;
 
+// Gun ballistics shared by WeaponsSystem and the HUD gun funnel (avionics/HudSymbology).
+namespace Gun {
+inline constexpr double MUZZLE_VELOCITY_MS = 1030.0;   // M61A1 PGU-28 class, ~1030 m/s
+inline constexpr double BORE_DEPRESSION = 0.0385;      // gun line: w/u of the muzzle velocity (~2.2 deg down)
+inline constexpr double DRAG_COEFF_PER_M = 5.2e-4;     // a_drag = -k |v| v (game-tuned, not a measured Cd)
+inline constexpr double G_ACCEL = 9.80665;             // standard gravity
+} // namespace Gun
+
 struct alignas(16) TracerRound {
     Core::Math::Vec3 pos{0.0, 0.0, 0.0};
     Core::Math::Vec3 vel{0.0, 0.0, 0.0};

@@ -293,6 +293,7 @@ std::string_view defaultBindingsJson() noexcept {
     { "device": "keyboard", "key": "Z",      "action": "auto_level" },
     { "device": "keyboard", "key": "H",      "action": "hud_toggle" },
     { "device": "keyboard", "key": "Tab",    "action": "mouse_mode_toggle" },
+    { "device": "keyboard", "key": "V",      "action": "view_center" },
     { "device": "keyboard", "key": "P",      "action": "pause_toggle" },
     { "device": "keyboard", "key": "Escape", "action": "quit" },
     { "device": "mouse",    "button": 0,     "action": "trigger" },

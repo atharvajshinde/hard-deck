@@ -60,6 +60,8 @@ add_library(harddeck_sim STATIC
     src/fdm/Trim.cpp
     src/fdm/F100Engine.cpp
     src/fdm/MassModel.cpp
+    src/avionics/HudSymbology.cpp
+    src/avionics/CautionPanel.cpp
 )
 target_include_directories(harddeck_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(harddeck_sim PUBLIC harddeck_options Threads::Threads)
@@ -100,6 +102,7 @@ add_executable(harddeck
     src/main.cpp
     src/render/GLContext.cpp
     src/render/CockpitMeshRenderer.cpp
+    src/render/HudRenderer.cpp
     src/render/ShaderLibrary.cpp
     src/audio/SimAudio.cpp
     ${EMBEDDED_SHADERS_CPP}

@@ -19,6 +19,10 @@ layout(std140, binding = 0) uniform PerFrameData {
     vec4 uSunDirNED;
     vec4 uDroneParams;
     vec4 uPlayerPosNED;
+    vec4 uCamRight;
+    vec4 uCamUp;
+    vec4 uCamFwd;
+    vec4 uStandby;    // x = standby ADI pitch, y = roll (gyro-indicated, rad)
 };
 
 out vec4 FragColor;
@@ -39,119 +43,117 @@ void main() {
     vec3 emission = vec3(0.0);
 
     if (gaugeID > 0.5) {
+        // Round instrument face. Gauge IDs match render/CockpitMeshRenderer (GaugeId).
+        int id = int(gaugeID + 0.5);
         vec2 uv = fs_in.uv * 2.0 - 1.0;
         float r = length(uv);
-        float angle = atan(uv.y, uv.x); // [-PI, PI]
+        float ca = atan(uv.x, uv.y);                // clockwise from 12 o'clock, [-PI, PI]
+        float frac = mod(ca, 6.2831853) / 6.2831853; // [0, 1)
 
-        // 4 Corner mounting screws
-        vec2 cornerUV = abs(uv);
-        float screwDist = length(cornerUV - vec2(0.85, 0.85));
-        float cornerScrew = 1.0 - smoothstep(0.06, 0.09, screwDist);
+        // Scale: value at a clock angle (matches the needle laws in PhysicalInstruments.cpp).
+        float fullScale = 10.0, sweep = 1.0, major = 1.0, minor = 0.5;
+        float lo = 0.0;
+        if (id == 1)       { fullScale = 650.0;  sweep = 1.0;   major = 50.0;   minor = 10.0; }  // ASI kt
+        else if (id == 3)  { fullScale = 1000.0; sweep = 1.0;   major = 100.0;  minor = 20.0; }  // ALT ft
+        else if (id == 5 || id == 11) { fullScale = 110.0; sweep = 0.82; major = 10.0; minor = 5.0; } // RPM %
+        else if (id == 6)  { fullScale = 1000.0; sweep = 0.78;  major = 100.0;  minor = 50.0; }  // FTIT C
+        else if (id == 7)  { fullScale = 3200.0; sweep = 0.75;  major = 400.0;  minor = 200.0; } // FUEL kg
+        else if (id == 8 || id == 9) { fullScale = 4000.0; sweep = 0.75; major = 1000.0; minor = 500.0; } // HYD psi
+        else if (id == 10) { fullScale = 35.0;   sweep = 0.375; major = 5.0;    minor = 1.0; }   // DC volts
+        else if (id == 4)  { fullScale = 6000.0; sweep = 0.425; major = 1000.0; minor = 500.0; lo = -6000.0; } // VVI fpm
+
+        float value;
+        float valuePerRad = fullScale / (sweep * 6.2831853);
+        if (id == 4) {
+            value = ca / 6.2831853 / sweep * fullScale; // signed: up = climb
+        } else {
+            value = frac / sweep * fullScale;
+        }
+        bool onScale = value >= lo - 1e-3 && value <= fullScale + 1e-3;
 
         // Gauge bezel ring: r in [0.82, 0.98]
         float bezelMask = smoothstep(0.81, 0.84, r) * (1.0 - smoothstep(0.96, 0.99, r));
-        float bezelShade = 0.5 + 0.5 * cos(angle + 0.6);
-        vec3 bezelColor = vec3(0.18, 0.20, 0.23) * (0.85 + 0.45 * bezelShade) + vec3(cornerScrew * 0.25);
+        float bezelShade = 0.5 + 0.5 * cos(ca + 0.6);
+        vec3 bezelColor = vec3(0.14, 0.15, 0.17) * (0.85 + 0.45 * bezelShade);
 
-        // Dial face background: r < 0.82
         float faceMask = 1.0 - smoothstep(0.81, 0.83, r);
-        vec3 faceColor = vec3(0.08, 0.09, 0.11);
+        vec3 faceColor = vec3(0.035, 0.038, 0.045);
 
-        // Standard radial graduation marks
-        float cosMajor = cos(angle * 12.0);
-        float majorTick = smoothstep(0.85, 0.96, cosMajor) * step(0.58, r) * step(r, 0.80);
+        // Graduations: distance to the nearest tick, as arc length on the face.
+        float dMajor = abs(value - round(value / major) * major) / valuePerRad * r;
+        float dMinor = abs(value - round(value / minor) * minor) / valuePerRad * r;
+        float majorTick = (1.0 - smoothstep(0.012, 0.022, dMajor)) * step(0.56, r) * step(r, 0.80);
+        float minorTick = (1.0 - smoothstep(0.006, 0.014, dMinor)) * step(0.68, r) * step(r, 0.80);
+        float allTicks = onScale ? max(majorTick, minorTick) : 0.0;
 
-        float cosMinor = cos(angle * 60.0);
-        float minorTick = smoothstep(0.80, 0.93, cosMinor) * step(0.68, r) * step(r, 0.80);
-        float allTicks = max(majorTick, minorTick);
-
-        // Radium / tritium luminous tick marking color
         vec3 markColor = vec3(0.96, 0.97, 0.92);
         vec3 coloredArc = vec3(0.0);
+        float arcBand = step(0.70, r) * step(r, 0.80) * (onScale ? 1.0 : 0.0);
+        vec3 green = vec3(0.15, 0.80, 0.25), amber = vec3(0.95, 0.70, 0.10), red = vec3(1.0, 0.12, 0.08);
+        if (id == 5 || id == 11) {
+            if (value >= 65.0 && value <= 100.0) coloredArc = green;
+            else if (value > 100.0 && value <= 102.0) coloredArc = red;
+        } else if (id == 6) {
+            if (value >= 300.0 && value < 800.0) coloredArc = green;
+            else if (value >= 800.0 && value < 900.0) coloredArc = amber;
+            else if (value >= 900.0) coloredArc = red;
+        } else if (id == 7) {
+            if (value < 363.0) coloredArc = red;
+        } else if (id == 8 || id == 9) {
+            if (value >= 2850.0 && value <= 3250.0) coloredArc = green;
+            else if (value < 1000.0) coloredArc = red;
+        } else if (id == 10) {
+            if (value >= 26.0 && value <= 29.0) coloredArc = green;
+            else if (value < 25.0) coloredArc = amber;
+        }
+        coloredArc *= arcBand;
 
-        // Specific custom gauge rendering
-        if (abs(gaugeID - 3.0) < 0.5) {
-            // GAUGE #3: ATTITUDE INDICATOR / ARTIFICIAL HORIZON
-            float pitch = uWorldParams.x; // pitch rad
-            float roll  = uWorldParams.y; // roll rad
-
-            // When aircraft rolls right, horizon ball rotates counter-clockwise
-            vec2 horizonUV = vec2(
-                uv.x * cos(roll) + uv.y * sin(roll),
-               -uv.x * sin(roll) + uv.y * cos(roll)
-            );
-            // Nose UP (pitch > 0) -> Horizon drops down -> center pip points into blue sky
-            float horizonY = horizonUV.y + pitch * 0.9;
-
-            vec3 skyBlue    = vec3(0.16, 0.46, 0.82);
-            vec3 earthBrown = vec3(0.48, 0.28, 0.15);
-            faceColor = mix(earthBrown, skyBlue, step(0.0, horizonY));
-
-            // Pitch ladder & horizon divider
-            float horizonLine = 1.0 - smoothstep(0.015, 0.035, abs(horizonY));
-            float pitchBar10P = (1.0 - smoothstep(0.012, 0.030, abs(horizonY - 0.22))) * step(abs(horizonUV.x), 0.32);
-            float pitchBar10M = (1.0 - smoothstep(0.012, 0.030, abs(horizonY + 0.22))) * step(abs(horizonUV.x), 0.32);
-            float pitchBar20P = (1.0 - smoothstep(0.012, 0.030, abs(horizonY - 0.44))) * step(abs(horizonUV.x), 0.20);
-            float pitchBar20M = (1.0 - smoothstep(0.012, 0.030, abs(horizonY + 0.44))) * step(abs(horizonUV.x), 0.20);
-
-            float ladder = max(horizonLine, max(max(pitchBar10P, pitchBar10M), max(pitchBar20P, pitchBar20M)));
-            faceColor = mix(faceColor, vec3(0.98), ladder);
-
-            // Fixed aircraft symbol at center (yellow wings and pip)
-            float wingBar = (1.0 - smoothstep(0.015, 0.035, abs(uv.y))) * step(0.06, abs(uv.x)) * step(abs(uv.x), 0.32);
-            float centerPip = 1.0 - smoothstep(0.025, 0.045, length(uv));
-            vec3 aircraftSymbol = vec3(1.0, 0.85, 0.15);
-            faceColor = mix(faceColor, aircraftSymbol, max(wingBar, centerPip));
-
+        if (id == 2) {
+            // STANDBY ADI: gyro-indicated attitude (drifts / tumbles with the instrument model).
+            float pitch = uStandby.x;
+            float roll  = uStandby.y;
+            vec2 h = vec2(uv.x * cos(roll) + uv.y * sin(roll),
+                         -uv.x * sin(roll) + uv.y * cos(roll));
+            float horizonY = h.y + pitch * 1.6; // ball scale: ~0.28 face radii per 10 deg
+            vec3 sky = vec3(0.30, 0.34, 0.38);   // standby ADI: grey sky, black earth
+            vec3 earth = vec3(0.06, 0.05, 0.05);
+            faceColor = mix(earth, sky, step(0.0, horizonY));
+            float horizonLine = 1.0 - smoothstep(0.012, 0.03, abs(horizonY));
+            float ladder = horizonLine;
+            for (int k = 1; k <= 3; ++k) {
+                float off = float(k) * 0.279; // 10 deg steps
+                float wdt = (k == 1) ? 0.30 : 0.18;
+                ladder = max(ladder, (1.0 - smoothstep(0.010, 0.024, abs(horizonY - off))) * step(abs(h.x), wdt));
+                ladder = max(ladder, (1.0 - smoothstep(0.010, 0.024, abs(horizonY + off))) * step(abs(h.x), wdt));
+            }
+            faceColor = mix(faceColor, vec3(0.95), ladder);
+            // Bank scale ticks at 10/20/30/60 deg on the upper rim, plus fixed aircraft symbol.
+            float bank = atan(uv.x, uv.y);
+            float bankTicks = 0.0;
+            for (int k = -3; k <= 3; ++k) {
+                bankTicks = max(bankTicks, 1.0 - smoothstep(0.015, 0.03, abs(bank - float(k) * 0.1745) * r));
+            }
+            bankTicks *= step(0.66, r) * step(r, 0.78);
+            faceColor = mix(faceColor, vec3(0.95), bankTicks);
+            float wing = (1.0 - smoothstep(0.015, 0.035, abs(uv.y))) * step(0.08, abs(uv.x)) * step(abs(uv.x), 0.38);
+            float pip = 1.0 - smoothstep(0.025, 0.045, r);
+            faceColor = mix(faceColor, vec3(1.0, 0.72, 0.10), max(wing, pip));
             allTicks = 0.0;
-            // Confine emission strictly to circular face
-            emission += faceColor * 0.85 * faceMask;
-        }
-        else if (abs(gaugeID - 1.0) < 0.5) {
-            // GAUGE #1: AIRSPEED INDICATOR
-            float normAngle = mod(angle + 3.14159, 6.28318);
-            if (normAngle > 1.2 && normAngle < 3.8 && r > 0.72 && r < 0.80) {
-                coloredArc = vec3(0.2, 0.85, 0.25); // Green operating arc
-            } else if (normAngle >= 3.8 && normAngle < 4.8 && r > 0.72 && r < 0.80) {
-                coloredArc = vec3(0.95, 0.85, 0.15); // Yellow caution arc
-            } else if (abs(normAngle - 5.1) < 0.08 && r > 0.62 && r < 0.81) {
-                coloredArc = vec3(1.0, 0.15, 0.1); // Redline Vne
-            }
-        }
-        else if (abs(gaugeID - 5.0) < 0.5) {
-            // GAUGE #5: TURN & SLIP INDICATOR
-            if (uv.y < -0.30 && uv.y > -0.62 && abs(uv.x) < 0.55) {
-                faceColor = vec3(0.12, 0.15, 0.18); // Fluid tube
-                float indexMark = (1.0 - smoothstep(0.010, 0.025, abs(abs(uv.x) - 0.12)));
-                faceColor = mix(faceColor, vec3(0.95), indexMark);
-            }
-        }
-        else if (abs(gaugeID - 8.0) < 0.5) {
-            // GAUGE #8: EGT GAUGE
-            float normAngle = mod(angle + 3.14159, 6.28318);
-            if (normAngle > 1.0 && normAngle < 3.5 && r > 0.72 && r < 0.80) {
-                coloredArc = vec3(0.2, 0.85, 0.25);
-            } else if (normAngle >= 3.5 && r > 0.72 && r < 0.80) {
-                coloredArc = vec3(1.0, 0.15, 0.1);
-            }
+            emission += faceColor * 0.55 * faceMask;
         }
 
-        // Central pivot cap
         float hubMask = 1.0 - smoothstep(0.08, 0.11, r);
-        vec3 hubColor = vec3(0.18, 0.20, 0.22);
+        vec3 hubColor = vec3(0.16, 0.17, 0.19);
+        float arcOn = step(0.1, length(coloredArc));
 
-        // Combine dial layers
         baseColor = mix(baseColor, bezelColor, bezelMask);
         baseColor = mix(baseColor, faceColor, faceMask);
         baseColor = mix(baseColor, markColor, allTicks * faceMask);
-        if (length(coloredArc) > 0.1) {
-            baseColor = mix(baseColor, coloredArc, faceMask);
-        }
-        baseColor = mix(baseColor, hubColor, hubMask);
+        baseColor = mix(baseColor, coloredArc, arcOn * faceMask);
+        if (id != 2) baseColor = mix(baseColor, hubColor, hubMask);
 
-        // Backlight glow on markings and numerals
         float glowIntensity = max(uBacklightColor.a, 0.65);
-        emission += (allTicks * markColor * 2.2 + coloredArc * 1.8 + faceColor * 0.15) * uBacklightColor.rgb * glowIntensity * faceMask;
+        emission += (allTicks * markColor * 1.6 + coloredArc * 1.4) * uBacklightColor.rgb * glowIntensity * faceMask;
     } else {
         // Cockpit panel structure with rivets and seams
         vec2 pUV = fs_in.uv * 14.0;

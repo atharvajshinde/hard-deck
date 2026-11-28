@@ -9,6 +9,9 @@
 #include "audio/SimAudio.hpp"
 #include "render/GLContext.hpp"
 #include "render/CockpitMeshRenderer.hpp"
+#include "render/HeadLook.hpp"
+#include "avionics/CautionPanel.hpp"
+#include "avionics/HudSymbology.hpp"
 #include "render/ShaderLibrary.hpp"
 
 #include <pthread.h>
@@ -131,17 +134,13 @@ void printUsage() {
         "  --width=PX --height=PX                  Window size (default 1920x1080)\n"
         "  --pin-cores                             Pin the sim thread to core 0\n"
         "  --shader-dir=DIR                        Load GLSL from DIR instead of embedded copies\n"
+        "  --view-yaw=DEG --view-pitch=DEG         Initial free-look head angles\n"
         "  --screenshot=FILE.tga --exit-after=N    Capture frame N and quit\n"
+        "  --exit-at-time=S                        ...or the first frame at sim time >= S seconds\n"
         "  --headless --duration=S [--log=F.csv]   Deterministic run without window/audio\n"
         "  --record=F.hdrec                        Record per-tick pilot input\n"
         "  --replay=F.hdrec                        Replay a recording (initial conditions from file)\n"
         "  --script=climb|bank|level|fire|maneuver Scripted inputs (also --climb-test etc.)\n");
-}
-
-// Head-look angles [rad] -> cockpit eye offset [m] (the renderer takes a translation for now).
-Core::Math::Vec3 headOffsetFromLook(float yawRad, float pitchRad) noexcept {
-    constexpr double kMetresPerRad = 0.16;
-    return {std::clamp(yawRad * kMetresPerRad, -0.09, 0.09), std::clamp(pitchRad * kMetresPerRad, -0.06, 0.06), 0.0};
 }
 
 } // anonymous namespace
@@ -150,6 +149,7 @@ int main(int argc, char* argv[]) {
     Sim::SimConfig cfg{};
     std::string screenshotPath{};
     int exitAfterFrames = -1;
+    double exitAtSimTime = -1.0;
     Sim::InputScript script = Sim::InputScript::None;
     bool headless = false;
     double headlessDuration = 60.0;
@@ -158,6 +158,7 @@ int main(int argc, char* argv[]) {
     std::string replayPath{};
     int windowWidth = 1920;
     int windowHeight = 1080;
+    Render::HeadLook look{};
 
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
@@ -178,6 +179,8 @@ int main(int argc, char* argv[]) {
                 screenshotPath = std::string(arg.substr(13));
             } else if (arg.rfind("--exit-after=", 0) == 0) {
                 exitAfterFrames = std::stoi(std::string(arg.substr(13)));
+            } else if (arg.rfind("--exit-at-time=", 0) == 0) {
+                exitAtSimTime = std::stod(std::string(arg.substr(15)));
             } else if (arg == "--fire-test") {
                 script = Sim::InputScript::Fire;
             } else if (arg == "--climb-test") {
@@ -208,6 +211,12 @@ int main(int argc, char* argv[]) {
                 windowWidth = std::max(320, std::stoi(std::string(arg.substr(8))));
             } else if (arg.rfind("--height=", 0) == 0) {
                 windowHeight = std::max(240, std::stoi(std::string(arg.substr(9))));
+            } else if (arg.rfind("--view-yaw=", 0) == 0) {
+                look.yaw = std::clamp(std::stod(std::string(arg.substr(11))) * Core::Math::DEG2RAD,
+                                      -Render::HeadLook::YAW_LIMIT, Render::HeadLook::YAW_LIMIT);
+            } else if (arg.rfind("--view-pitch=", 0) == 0) {
+                look.pitch = std::clamp(std::stod(std::string(arg.substr(13))) * Core::Math::DEG2RAD,
+                                        Render::HeadLook::PITCH_MIN, Render::HeadLook::PITCH_MAX);
             } else if (arg == "--pin-cores") {
                 g_pinCores = true;
             } else if (arg.rfind("--shader-dir=", 0) == 0) {
@@ -285,8 +294,13 @@ int main(int argc, char* argv[]) {
     simThread->start(g_pinCores);
 
     Core::StateInterpolator<Core::Math::SimulationState> stateInterpolator{};
-    Core::Math::Vec3 pilotHeadOffset{0.0, 0.0, 0.0};
-    bool showHudOverlay = true;
+    bool showHelp = true;
+    const double lookBaseYaw = look.yaw;
+    const double lookBasePitch = look.pitch;
+    // HUD symbol list and caution logic run on the render thread from sim snapshots (display only).
+    const Avionics::HudSymbology hudSymbology{};
+    auto hudFrame = std::make_unique<Avionics::HudFrame>();
+    Avionics::CautionPanel cautions{};
     int frameCount = 0;
     bool running = true;
 
@@ -304,6 +318,8 @@ int main(int argc, char* argv[]) {
                 running = false;
             } else if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 glCtx.setDimensions(event.window.data1, event.window.data2);
+            } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat == 0 && event.key.key == SDLK_M) {
+                cautions.resetMasterCaution(); // display-only, stays on the render thread
             }
             input.handleEvent(event);
         }
@@ -311,7 +327,7 @@ int main(int argc, char* argv[]) {
         const Input::PilotInputFrame in = input.sample(static_cast<float>(frameDt));
         using Input::PilotAction;
         if (in.wasPressed(PilotAction::Quit)) running = false;
-        if (in.wasPressed(PilotAction::HudToggle)) showHudOverlay = !showHudOverlay;
+        if (in.wasPressed(PilotAction::HudToggle)) showHelp = !showHelp;
         const Sim::PilotInputFrame simIn = Input::toSimFrame(in, controls, frameDt);
         // Engaging auto-level, caging or resetting trim also centres the virtual stick (as in M0).
         if (in.wasPressed(PilotAction::AutoLevel) || in.wasPressed(PilotAction::HorizonCage) ||
@@ -322,7 +338,11 @@ int main(int argc, char* argv[]) {
         Sim::PilotInputFrame held = simIn;
         held.buttons &= Sim::Buttons::HeldMask;
         simThread->submitInput(held);
-        pilotHeadOffset = headOffsetFromLook(in.headYaw, in.headPitch);
+        // Head look comes from the input layer (mouse-look mode / hat); --look-yaw/--look-pitch offset it.
+        look.yaw = std::clamp(lookBaseYaw + static_cast<double>(in.headYaw),
+                              -Render::HeadLook::YAW_LIMIT, Render::HeadLook::YAW_LIMIT);
+        look.pitch = std::clamp(lookBasePitch + static_cast<double>(in.headPitch),
+                                Render::HeadLook::PITCH_MIN, Render::HeadLook::PITCH_MAX);
 
         // Interpolate between the two newest ticks, one tick in the past (deterministic sim time).
         const Sim::TimedSnapshot& snap = simThread->latest();
@@ -355,7 +375,7 @@ int main(int argc, char* argv[]) {
         Render::FlightHudTelemetry hudTelem{};
         hudTelem.sasActive = used.has(Sim::Buttons::SasOn);
         hudTelem.autoLevelActive = used.has(Sim::Buttons::AutoLevel);
-        hudTelem.showHud = showHudOverlay;
+        hudTelem.showHelp = showHelp;
         hudTelem.throttlePct = static_cast<float>(used.throttle * 100.0);
         hudTelem.stickPitch = static_cast<float>(tm.elev_rad);
         hudTelem.stickRoll = static_cast<float>(tm.ail_rad);
@@ -369,10 +389,33 @@ int main(int argc, char* argv[]) {
         hudTelem.hydBPsi = static_cast<float>(tm.hyd_b_psi);
         hudTelem.dcVolts = static_cast<float>(tm.dc_volts);
 
-        renderer.renderCockpitAndInstruments(renderSim, panelSnapshot, weaponsSnap, pilotHeadOffset, aspect, hudTelem);
+        Avionics::HudInputs hudIn{};
+        hudIn.state = renderSim;
+        hudIn.qnhPa = cfg.qnh_pa;
+        hudIn.roundsRemaining = weaponsSnap.ammoRemaining;
+        hudIn.sasOn = hudTelem.sasActive;
+        hudIn.autoLevel = hudTelem.autoLevelActive;
+        hudIn.targetValid = !weaponsSnap.drone.isDestroyed;
+        hudIn.targetNED = weaponsSnap.drone.pos;
+        hudSymbology.build(hudIn, *hudFrame);
+
+        Avionics::CautionInputs cautionIn{};
+        cautionIn.n2Pct = tm.n2_pct;
+        cautionIn.egtC = tm.egt_c;
+        cautionIn.fuelKg = tm.fuel_kg;
+        cautionIn.hydAPsi = tm.hyd_a_psi;
+        cautionIn.hydBPsi = tm.hyd_b_psi;
+        cautionIn.dcVolts = tm.dc_volts;
+        cautionIn.alphaRad = renderSim.alpha;
+        cautionIn.sasOn = hudTelem.sasActive;
+        cautions.update(cautionIn);
+
+        renderer.renderCockpitAndInstruments(renderSim, panelSnapshot, weaponsSnap, look, aspect, hudTelem,
+                                             *hudFrame, cautions);
 
         frameCount++;
-        if (exitAfterFrames > 0 && frameCount >= exitAfterFrames) {
+        const bool exitByTime = exitAtSimTime >= 0.0 && renderSim.sim_time >= exitAtSimTime;
+        if ((exitAfterFrames > 0 && frameCount >= exitAfterFrames) || exitByTime) {
             if (!screenshotPath.empty()) {
                 saveScreenshotTGA(screenshotPath.c_str(), glCtx.getWidth(), glCtx.getHeight());
             }
