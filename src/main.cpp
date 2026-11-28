@@ -58,7 +58,7 @@ bool stateIsFinite(const Core::Math::SimulationState& s) noexcept {
 // Hands-off pilot: SAS on, trimmed, throttle from the config.
 Sim::PilotInputFrame defaultFrame(const Sim::SimConfig& cfg) noexcept {
     Sim::PilotInputFrame f{};
-    f.throttle = cfg.throttle;
+    f.throttle = Sim::Aircraft::startThrottle(cfg);
     return f;
 }
 
@@ -124,7 +124,7 @@ void printUsage() {
     std::printf(
         "Usage: harddeck [options]\n"
         "  --alt=M --tas=MS --fuel=KG --qnh=PA     Initial conditions\n"
-        "  --throttle=0..1                         Initial throttle (default 0.75)\n"
+        "  --throttle=0..1                         Initial throttle (default: trimmed)\n"
         "  --pitot-heat=0|1 --cold-dark=0|1        Systems configuration\n"
         "  --width=PX --height=PX                  Window size (default 1920x1080)\n"
         "  --pin-cores                             Pin the sim thread to core 0\n"
@@ -164,9 +164,9 @@ struct KeyboardPilot {
 
     [[nodiscard]] Sim::PilotInputFrame frame() const noexcept {
         Sim::PilotInputFrame f{};
-        f.stickPitch = stickPitchTarget / Sim::Flcs::STICK_PITCH_FULL_RAD;
-        f.stickRoll = stickRollTarget / Sim::Flcs::STICK_ROLL_FULL_RAD;
-        f.rudder = (keyE ? 0.22 : keyQ ? -0.22 : 0.0) / Sim::Flcs::RUDDER_FULL_RAD;
+        f.stickPitch = stickPitchTarget / 0.42;
+        f.stickRoll = stickRollTarget / 0.38;
+        f.rudder = (keyE ? 0.22 : keyQ ? -0.22 : 0.0) / 0.42;
         f.throttle = throttle;
         f.pitchTrim = pitchTrim;
         f.buttons = 0;

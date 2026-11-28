@@ -54,6 +54,12 @@ public:
     ) noexcept;
 
     [[nodiscard]] const ElectricalHydraulicState& getState() const noexcept { return m_state; }
+    // Start with the surfaces already at these positions (trimmed start).
+    void setSurfaces(double elevator_rad, double aileron_rad, double rudder_rad) noexcept {
+        m_state.actual_elevator_rad = elevator_rad;
+        m_state.actual_aileron_rad = aileron_rad;
+        m_state.actual_rudder_rad = rudder_rad;
+    }
     [[nodiscard]] bool isPitotBreakerClosed() const noexcept { return !m_breakers[0].tripped; }
     [[nodiscard]] bool isBoostPumpBreakerClosed() const noexcept { return !m_breakers[1].tripped; }
 

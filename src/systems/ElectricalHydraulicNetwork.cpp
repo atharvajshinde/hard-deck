@@ -59,15 +59,20 @@ void ElectricalHydraulicNetwork::step(
 
     double effectiveHydPsi = std::max(m_state.hyd_pressure_A_psi, m_state.hyd_pressure_B_psi);
 
-    // Slew rate proportional to hydraulic pressure above 500 PSI
-    constexpr double MAX_SLEW_RAD_S = 1.45; // ~83 deg/s at 3000 PSI
-    double pressureAuthority = std::clamp((effectiveHydPsi - 500.0) / 2500.0, 0.0, 1.0);
-    double maxStep = MAX_SLEW_RAD_S * pressureAuthority * dt;
+    // Integrated servo-actuators: S&L F-16 model, first order with a 20.2 1/s bandwidth and
+    // rate limits of 60 / 80 / 120 deg/s (elevator / aileron / rudder), position limits
+    // +-25 / 21.5 / 30 deg. Available rate scales with hydraulic pressure above 500 psi.
+    constexpr double ACTUATOR_BW = 20.2;
+    constexpr double D2R = Core::Math::DEG2RAD;
+    const double pressureAuthority = std::clamp((effectiveHydPsi - 500.0) / 2500.0, 0.0, 1.0);
 
-    auto slewSurface = [maxStep](double current, double target) noexcept {
-        double err = target - current;
-        if (std::abs(err) <= maxStep) return target;
-        return current + std::copysign(maxStep, err);
+    auto actuate = [&](double current, double target, double rateDegS, double limitDeg) noexcept {
+        target = std::clamp(target, -limitDeg * D2R, limitDeg * D2R);
+        const double maxRate = rateDegS * D2R * pressureAuthority;
+        const double rate = std::clamp(ACTUATOR_BW * (target - current), -maxRate, maxRate);
+        const double next = current + rate * dt;
+        // Never step past the target (first-order lag is exact-stable for dt*BW < 1 anyway).
+        return (target - current) * (target - next) < 0.0 ? target : next;
     };
 
     double targetElev = pilotCommanded.elevator_rad;
@@ -82,9 +87,9 @@ void ElectricalHydraulicNetwork::step(
         targetRud  = (1.0 - blowbackFactor) * targetRud  + blowbackFactor * (-beta_rad * 0.75);
     }
 
-    m_state.actual_elevator_rad = slewSurface(m_state.actual_elevator_rad, targetElev);
-    m_state.actual_aileron_rad  = slewSurface(m_state.actual_aileron_rad, targetAil);
-    m_state.actual_rudder_rad   = slewSurface(m_state.actual_rudder_rad, targetRud);
+    m_state.actual_elevator_rad = actuate(m_state.actual_elevator_rad, targetElev, 60.0, 25.0);
+    m_state.actual_aileron_rad  = actuate(m_state.actual_aileron_rad, targetAil, 80.0, 21.5);
+    m_state.actual_rudder_rad   = actuate(m_state.actual_rudder_rad, targetRud, 120.0, 30.0);
 }
 
 } // namespace Systems::Subsystems

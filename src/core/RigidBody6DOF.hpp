@@ -1,107 +1,80 @@
 #pragma once
-#include "core/MathTypes.hpp"
+// 6-DOF rigid-body equations of motion (Stevens & Lewis sec. 2.5 flat-earth, body axes),
+// integrated with RK4. Forces and moments come from an ILoadModel, so the airframe knows
+// nothing about aerodynamics or engines.
 #include "core/Atmosphere.hpp"
+#include "core/MathTypes.hpp"
 #include <array>
 
 namespace Core::Physics {
 
+// Surface/engine commands handed between FLCS, hydraulics and the load model.
+// Signs follow Stevens & Lewis: elevator < 0 = TE up = nose up; aileron > 0 = roll left
+// (Cl_da < 0); rudder > 0 = TE left = nose left (Cn_dr < 0).
 struct ControlInputs {
-    double elevator_rad{0.0};     // [-0.43, +0.43] rad (stick aft = negative deflection -> nose up)
-    double aileron_rad{0.0};      // [-0.38, +0.38] rad
-    double rudder_rad{0.0};       // [-0.45, +0.45] rad
-    double throttle_norm{0.65};   // [0.0, 1.0]
-    double gear_deploy{0.0};      // [0.0, 1.0]
-    double speedbrake_deploy{0.0};// [0.0, 1.0]
-    double thrust_newtons{28500.0}; // Supplied by Turbofan Core
-    double engine_angular_momentum{185.0}; // Gyroscopic rotor momentum H_x (kg*m^2/s)
+    double elevator_rad{0.0};
+    double aileron_rad{0.0};
+    double rudder_rad{0.0};
+    double throttle_norm{0.0};
 };
 
-struct AirframeParameters {
-    double mass_kg{8450.0};
-    double wing_area_m2{26.0};
-    double wing_span_m{9.45};
-    double mean_chord_m{2.85};
-    double aspect_ratio{3.435};
-    double oswald_efficiency{0.78};
+struct MassProperties {
+    double mass_kg{9298.6};  // S&L F-16: 20 500 lbf
+    double Ixx{12875.0}, Iyy{75674.0}, Izz{85552.0}, Ixz{1331.0};  // kg*m^2 (S&L)
+};
 
-    // Inertia tensor components (kg*m^2)
-    double Ixx{12875.0};
-    double Iyy{75674.0};
-    double Izz{85552.0};
-    double Ixz{1331.0};
+// Air-relative state at one RK4 stage, passed to the load model.
+struct AirState {
+    double alpha{0.0}, beta{0.0}, tas{0.0}, mach{0.0}, qbar{0.0};
+    double altitude_m{0.0};
+    Math::Vec3 omega;  // body rates p, q, r
+    Environment::AtmosphericState atmo;
+};
 
-    // Non-linear aerodynamic stability & control derivatives
-    double CL0{0.08};
-    double CLa{4.65};
-    double CLde{0.42};
-    double alpha_crit_rad{0.314159}; // 18 deg stall AoA
-    double k_stall{18.5};            // Sigmoid transition sharpness
+// Aerodynamic + propulsive loads in body axes about the CG (gravity excluded).
+struct BodyLoads {
+    Math::Vec3 force;
+    Math::Vec3 moment;
+};
 
-    double CD0{0.0175};
-    double CD_gear{0.032};
-    double CD_speedbrake{0.048};
-    double M_crit{0.82};
-    double A_sup{0.095};
+class ILoadModel {
+public:
+    [[nodiscard]] virtual BodyLoads loads(const AirState& air) const noexcept = 0;
 
-    double CYb{-0.85};
-    double CYdr{0.18};
+protected:
+    ~ILoadModel() = default;
+};
 
-    double Cm0{0.015};
-    double Cma{-0.68};
-    double Cmq{-14.5};
-    double Cmde{-1.15};
-
-    double Clb{-0.11};
-    double Clp{-0.42};
-    double Clr{0.14};
-    double Clda{0.16};
-
-    double Cnb{0.16};
-    double Cnp{-0.035};
-    double Cnr{-0.28};
-    double Cndr{-0.095};
+struct InitialState {
+    double altitude_m{3500.0};
+    Math::Vec3 body_velocity{185.0, 0.0, 0.0};
+    Math::Quat attitude{};
+    Math::Vec3 omega{};
 };
 
 class RigidBody6DOF {
 public:
-    using StateVector13 = std::array<double, 13>;
+    using StateVector13 = std::array<double, 13>;  // [u v w p q r qw qx qy qz xN yE zD]
 
-    RigidBody6DOF() noexcept;
+    void reset(const InitialState& init, const ILoadModel& loads, const Math::Vec3& windNED) noexcept;
+    void setMassProperties(const MassProperties& m) noexcept { m_mass = m; }
+    [[nodiscard]] const MassProperties& massProperties() const noexcept { return m_mass; }
 
-    void reset(double altitude_m, double speed_ms) noexcept;
-    void stepRK4(double dt, const ControlInputs& controls, const Math::Vec3& windNED) noexcept;
+    void stepRK4(double dt, const ILoadModel& loads, const Math::Vec3& windNED) noexcept;
 
     [[nodiscard]] const Math::SimulationState& getState() const noexcept { return m_state; }
 
+    // Air-relative state for a raw state vector (exposed for trim/tests).
+    [[nodiscard]] static AirState airState(const StateVector13& y, const Math::Vec3& windNED) noexcept;
+
 private:
-    struct AeroForcesMoments {
-        Math::Vec3 bodyForce;  // X, Y, Z (N)
-        Math::Vec3 bodyMoment; // L, M, N (N*m)
-        double alpha{0.0};
-        double beta{0.0};
-        double tas{0.0};
-        double mach{0.0};
-        double qbar{0.0};
-    };
+    [[nodiscard]] StateVector13 derivatives(const StateVector13& y, const ILoadModel& loads,
+                                            const Math::Vec3& windNED) const noexcept;
+    void publish(double dt, const ILoadModel& loads, const Math::Vec3& windNED) noexcept;
 
-    [[nodiscard]] AeroForcesMoments computeAerodynamics(
-        const StateVector13& y,
-        const ControlInputs& controls,
-        const Math::Vec3& windNED,
-        const Environment::AtmosphericState& atmo
-    ) const noexcept;
-
-    [[nodiscard]] StateVector13 computeDerivatives(
-        const StateVector13& y,
-        const ControlInputs& controls,
-        const Math::Vec3& windNED
-    ) const noexcept;
-
-    AirframeParameters m_params{};
-    StateVector13 m_y{}; // [u, v, w, p, q, r, qw, qx, qy, qz, x_N, y_E, z_D]
+    MassProperties m_mass{};
+    StateVector13 m_y{};
     Math::SimulationState m_state{};
-    double m_stallHysteresisOffset{0.0};
 };
 
 } // namespace Core::Physics
-
