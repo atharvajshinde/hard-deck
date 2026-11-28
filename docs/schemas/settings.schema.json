@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harddeck.local/schemas/settings.schema.json",
+  "title": "Hard Deck settings",
+  "description": "~/.config/harddeck/settings.json, written by the launcher and passed to the sim with --config. SI units.",
+  "type": "object",
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "last_mission": { "type": "string" },
+    "realism": {
+      "type": "object",
+      "properties": {
+        "gloc": { "type": "boolean", "default": true },
+        "ai_skill": { "enum": ["mission", "rookie", "regular", "veteran", "ace"], "default": "mission" },
+        "infinite_fuel": { "type": "boolean", "default": false },
+        "invulnerable": { "type": "boolean", "default": false }
+      }
+    },
+    "graphics": {
+      "type": "object",
+      "properties": {
+        "width": { "type": "integer", "minimum": 640 },
+        "height": { "type": "integer", "minimum": 480 },
+        "fullscreen": { "type": "boolean" },
+        "vsync": { "type": "boolean" },
+        "msaa": { "enum": [0, 2, 4, 8] }
+      }
+    },
+    "free_flight": {
+      "type": "object",
+      "description": "Initial conditions used when no mission is selected.",
+      "properties": {
+        "alt_m": { "type": "number", "minimum": 0 },
+        "tas_mps": { "type": "number", "minimum": 0 },
+        "fuel_kg": { "type": "number", "minimum": 0 },
+        "qnh_pa": { "type": "number" },
+        "pitot_heat": { "type": "boolean" },
+        "cold_dark": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -11,6 +11,14 @@ add_executable(harddeck_launcher
     main_launcher.cpp
     LauncherWindow.hpp
     LauncherWindow.cpp
+    MissionBrowser.hpp
+    MissionBrowser.cpp
+    ResultsPage.hpp
+    ResultsPage.cpp
+    Settings.hpp
+    Settings.cpp
+    Paths.hpp
+    Paths.cpp
 )
 
 target_link_libraries(harddeck_launcher PRIVATE

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "bfm_1v1_guns",
+  "title": "1v1 Guns BFM",
+  "category": "bfm",
+  "briefing": "Neutral merge, guns only. Bandit is a veteran F-16 pilot starting 6 km head-on, co-altitude at 5,000 m.\n\nFight's on at the merge. Kill the bandit or survive 5 minutes. Hard deck is 1,500 m: going below it counts as a kill against you.",
+  "player": {
+    "aircraft": "f16",
+    "spawn": { "position_ned_m": [0, 0, -5000], "heading_rad": 0, "tas_mps": 210 },
+    "fuel_kg": 2000,
+    "loadout": { "gun_rounds": 510 }
+  },
+  "flights": [
+    {
+      "id": "bandit1", "type": "f16", "side": "hostile", "skill": "veteran", "behavior": "bfm_offensive",
+      "spawn": { "position_ned_m": [6000, 300, -5000], "heading_rad": 3.14159, "tas_mps": 210 },
+      "loadout": { "gun_rounds": 510 }
+    }
+  ],
+  "objectives": [
+    { "id": "kill_bandit", "kind": "kill", "description": "Gun the bandit", "targets": ["bandit1"] },
+    { "id": "survive", "kind": "survive", "description": "Stay alive for 5 minutes", "duration_s": 300, "primary": false }
+  ],
+  "triggers": [
+    { "condition": { "kind": "objective_complete", "objective": "kill_bandit" }, "action": { "kind": "end_mission", "outcome": "success" } },
+    { "condition": { "kind": "time_elapsed", "time_s": 0 }, "action": { "kind": "message", "text": "Fight's on." } }
+  ],
+  "environment": { "time_of_day_h": 15.0, "qnh_pa": 101325, "visibility_m": 30000 },
+  "time_limit_s": 600
+}

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harddeck.local/schemas/results.schema.json",
+  "title": "Hard Deck mission results",
+  "description": "Written by the sim at mission end to ~/.local/share/harddeck/results/<started_utc>_<mission_id>.json. SI units.",
+  "type": "object",
+  "required": ["schema_version", "mission_id", "started_utc", "duration_s", "outcome", "score"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "mission_id": { "type": "string" },
+    "mission_title": { "type": "string" },
+    "started_utc": { "type": "string", "format": "date-time" },
+    "duration_s": { "type": "number", "minimum": 0 },
+    "outcome": { "enum": ["success", "failure", "aborted", "killed", "crashed"] },
+    "score": { "type": "integer" },
+    "kills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "weapon", "time_s"],
+        "properties": {
+          "target": { "type": "string", "description": "Flight id from the mission." },
+          "weapon": { "type": "string" },
+          "time_s": { "type": "number" }
+        }
+      }
+    },
+    "weapons": {
+      "type": "object",
+      "description": "Per-weapon fire statistics, keyed by weapon name (gun, aim9, ...).",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["shots", "hits"],
+        "properties": {
+          "shots": { "type": "integer", "minimum": 0 },
+          "hits": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "damage_taken": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of structural integrity lost." },
+    "objectives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "complete"],
+        "properties": { "id": { "type": "string" }, "complete": { "type": "boolean" } }
+      }
+    },
+    "max_load_factor": { "type": "number" },
+    "replay": { "type": "string", "description": "Path to the replay file, if one was saved." }
+  }
+}
