@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <tuple>
 
 using Catch::Approx;
 using Core::Math::RAD2DEG;
@@ -71,4 +72,23 @@ TEST_CASE("Trimmed state really is in equilibrium", "[trim]") {
     CHECK(a.moment_Nm.y == Approx(0.0).margin(1e-6));
     // Climbing needs more thrust than level flight.
     CHECK(t.thrust_N > trim(0.35).thrust_N);
+}
+
+// Full S&L trim: the throttle is the unknown, solved through the F100 thrust tables.
+// S&L Table 3.6-3 (Vt = 502 ft/s, h = 0): throttle 0.1385 at xcg 0.35, 0.1485 at xcg 0.30.
+TEST_CASE("Trim with the F100 engine matches the S&L throttle", "[trim][engine]") {
+    for (const auto& [xcg, thtl, alphaDeg, elDeg] :
+         {std::tuple{0.35, 0.1385, 2.1148, -0.7588}, std::tuple{0.30, 0.1485, 2.2552, -1.931}}) {
+        Fdm::TrimRequest r;
+        r.vt_ms = kVt;
+        r.rho_override = kRhoSL;
+        r.xcg = xcg;
+        r.solveThrottle = true;
+        const auto t = Fdm::trimLevel(model(), r);
+        INFO("xcg " << xcg);
+        REQUIRE(t.converged);
+        CHECK(t.throttle == Approx(thtl).margin(0.0005));
+        CHECK(t.alpha_rad * RAD2DEG == Approx(alphaDeg).margin(0.005));
+        CHECK(t.elevator_rad * RAD2DEG == Approx(elDeg).margin(0.005));
+    }
 }

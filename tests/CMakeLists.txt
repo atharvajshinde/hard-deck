@@ -21,6 +21,9 @@ add_executable(harddeck_tests
     test_table.cpp
     test_aero_model.cpp
     test_trim.cpp
+    test_engine.cpp
+    test_mass.cpp
+    test_flcs.cpp
 )
 target_link_libraries(harddeck_tests PRIVATE harddeck_sim harddeck_input Catch2::Catch2WithMain)
 
