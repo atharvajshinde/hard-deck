@@ -16,7 +16,7 @@ namespace {
 int fakeScancode(std::string_view n) {
     static const std::map<std::string, int, std::less<>> named{
         {"Space", 44}, {"Return", 40}, {"Escape", 41}, {"Tab", 43}, {"Up", 82}, {"Down", 81},
-        {"Left", 80}, {"Right", 79}, {"[", 47}, {"]", 48}};
+        {"Left", 80}, {"Right", 79}, {"[", 47}, {"]", 48}, {"Backspace", 42}};
     if (n.size() == 1 && n[0] >= 'A' && n[0] <= 'Z') return 4 + (n[0] - 'A');
     auto it = named.find(n);
     return it == named.end() ? -1 : it->second;

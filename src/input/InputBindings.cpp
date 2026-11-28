@@ -11,7 +11,8 @@ namespace {
 constexpr std::array<std::string_view, static_cast<size_t>(PilotAction::Count)> kActionNames{
     "trigger", "weapon_release", "weapon_step", "weapons_reset", "master_arm", "starter_engage",
     "horizon_cage", "gear_toggle", "speedbrake_out", "speedbrake_in", "wheel_brakes", "sas_toggle",
-    "auto_level", "hud_toggle", "view_center", "mouse_mode_toggle", "pause_toggle", "quit"};
+    "auto_level", "hud_toggle", "view_center", "mouse_mode_toggle", "pause_toggle", "quit",
+    "trim_reset"};
 constexpr std::array<std::string_view, static_cast<size_t>(PilotAxis::Count)> kAxisNames{
     "pitch", "roll", "yaw", "throttle", "brake_left", "brake_right"};
 constexpr std::array<std::string_view, static_cast<size_t>(StickControl::Count)> kControlNames{
@@ -280,6 +281,7 @@ std::string_view defaultBindingsJson() noexcept {
     { "device": "keyboard", "key": "Down",   "control": "throttle_down" },
     { "device": "keyboard", "key": "]",      "control": "trim_nose_up" },
     { "device": "keyboard", "key": "[",      "control": "trim_nose_down" },
+    { "device": "keyboard", "key": "Backspace", "action": "trim_reset" },
     { "device": "keyboard", "key": "Space",  "action": "trigger" },
     { "device": "keyboard", "key": "Return", "action": "weapon_release" },
     { "device": "keyboard", "key": "R",      "action": "weapons_reset" },

@@ -27,6 +27,7 @@ enum class PilotAction : uint8_t {
     MouseModeToggle,  // switch the mouse between virtual stick and head look
     PauseToggle,
     Quit,
+    TrimReset,        // return pitch trim to its takeoff/cruise default and centre the stick
     Count
 };
 static_assert(static_cast<unsigned>(PilotAction::Count) <= 32, "buttons is a 32-bit mask");

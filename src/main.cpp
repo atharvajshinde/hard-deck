@@ -4,6 +4,8 @@
 #include "sim/InputScript.hpp"
 #include "sim/SimThread.hpp"
 #include "sim/SimWorld.hpp"
+#include "input/SdlInputDevices.hpp"
+#include "input/SimFrameAdapter.hpp"
 #include "audio/SimAudio.hpp"
 #include "render/GLContext.hpp"
 #include "render/CockpitMeshRenderer.hpp"
@@ -136,47 +138,11 @@ void printUsage() {
         "  --script=climb|bank|level|fire|maneuver Scripted inputs (also --climb-test etc.)\n");
 }
 
-// Virtual stick built from keyboard and mouse. Placeholder until the M1b input layer.
-struct KeyboardPilot {
-    bool keyW = false, keyS = false, keyA = false, keyD = false;
-    bool keyQ = false, keyE = false, keyUp = false, keyDown = false;
-    bool keySpace = false, keyC = false, mouseLeftDown = false;
-    bool mouseFlightMode = true;
-    bool sasActive = true;
-    bool autoLevelActive = false;
-    double stickPitchTarget = 0.0; // rad-equivalent, M0 scale
-    double stickRollTarget = 0.0;
-    double pitchTrim = -0.005;     // level cruise trim for 185 m/s at 3500 m
-    double throttle = 0.75;
-
-    void centreStick() noexcept { stickPitchTarget = 0.0; stickRollTarget = 0.0; }
-
-    void update(double frameDt) noexcept {
-        if (keyS)      { stickPitchTarget = -0.36; autoLevelActive = false; }
-        else if (keyW) { stickPitchTarget = 0.36;  autoLevelActive = false; }
-        else           { stickPitchTarget *= (1.0 - std::min(1.0, 1.2 * frameDt)); }
-        if (keyD)      { stickRollTarget = 0.34;  autoLevelActive = false; }
-        else if (keyA) { stickRollTarget = -0.34; autoLevelActive = false; }
-        else           { stickRollTarget *= (1.0 - std::min(1.0, 1.2 * frameDt)); }
-        if (keyUp)   throttle = std::clamp(throttle + 0.45 * frameDt, 0.0, 1.0);
-        if (keyDown) throttle = std::clamp(throttle - 0.45 * frameDt, 0.0, 1.0);
-    }
-
-    [[nodiscard]] Sim::PilotInputFrame frame() const noexcept {
-        Sim::PilotInputFrame f{};
-        f.stickPitch = stickPitchTarget / Sim::Flcs::STICK_PITCH_FULL_RAD;
-        f.stickRoll = stickRollTarget / Sim::Flcs::STICK_ROLL_FULL_RAD;
-        f.rudder = (keyE ? 0.22 : keyQ ? -0.22 : 0.0) / Sim::Flcs::RUDDER_FULL_RAD;
-        f.throttle = throttle;
-        f.pitchTrim = pitchTrim;
-        f.buttons = 0;
-        if (keySpace || mouseLeftDown) f.buttons |= Sim::Buttons::Trigger;
-        if (keyC)            f.buttons |= Sim::Buttons::CageKnob;
-        if (sasActive)       f.buttons |= Sim::Buttons::SasOn;
-        if (autoLevelActive) f.buttons |= Sim::Buttons::AutoLevel;
-        return f;
-    }
-};
+// Head-look angles [rad] -> cockpit eye offset [m] (the renderer takes a translation for now).
+Core::Math::Vec3 headOffsetFromLook(float yawRad, float pitchRad) noexcept {
+    constexpr double kMetresPerRad = 0.16;
+    return {std::clamp(yawRad * kMetresPerRad, -0.09, 0.09), std::clamp(pitchRad * kMetresPerRad, -0.06, 0.06), 0.0};
+}
 
 } // anonymous namespace
 
@@ -302,11 +268,20 @@ int main(int argc, char* argv[]) {
         std::fprintf(stderr, "Warning: Failed to initialize audio system\n");
     }
 
-    KeyboardPilot pilot{};
-    pilot.throttle = cfg.throttle;
+    Input::SdlInputDevices input{};
+    {
+        std::string err;
+        if (!input.init(err)) std::fprintf(stderr, "Warning: %s (keyboard/mouse only)\n", err.c_str());
+    }
+    input.mapper().virtualStick().setThrottle(static_cast<float>(cfg.throttle));
+    Input::SimControlLatch controls{};
 
     auto simThread = std::make_unique<Sim::SimThread>(driver, *world);
-    simThread->submitInput(pilot.frame());
+    {
+        Sim::PilotInputFrame initial = defaultFrame(cfg);
+        initial.pitchTrim = controls.pitchTrim;
+        simThread->submitInput(initial);
+    }
     simThread->start(g_pinCores);
 
     Core::StateInterpolator<Core::Math::SimulationState> stateInterpolator{};
@@ -329,75 +304,25 @@ int main(int argc, char* argv[]) {
                 running = false;
             } else if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 glCtx.setDimensions(event.window.data1, event.window.data2);
-            } else if (event.type == SDL_EVENT_KEY_DOWN) {
-                if (event.key.repeat == 0) {
-                    switch (event.key.key) {
-                        case SDLK_ESCAPE: running = false; break;
-                        case SDLK_TAB: pilot.mouseFlightMode = !pilot.mouseFlightMode; break;
-                        case SDLK_F: pilot.sasActive = !pilot.sasActive; break;
-                        case SDLK_Z: pilot.autoLevelActive = true; pilot.centreStick(); break;
-                        case SDLK_H: showHudOverlay = !showHudOverlay; break;
-                        case SDLK_W: pilot.keyW = true; break;
-                        case SDLK_S: pilot.keyS = true; break;
-                        case SDLK_A: pilot.keyA = true; break;
-                        case SDLK_D: pilot.keyD = true; break;
-                        case SDLK_Q: pilot.keyQ = true; break;
-                        case SDLK_E: pilot.keyE = true; break;
-                        case SDLK_UP:   pilot.keyUp = true; break;
-                        case SDLK_DOWN: pilot.keyDown = true; break;
-                        case SDLK_LEFTBRACKET:  pilot.pitchTrim = std::clamp(pilot.pitchTrim + 0.005, -0.10, 0.10); break;
-                        case SDLK_RIGHTBRACKET: pilot.pitchTrim = std::clamp(pilot.pitchTrim - 0.005, -0.10, 0.10); break;
-                        case SDLK_BACKSPACE:    pilot.pitchTrim = -0.005; pilot.centreStick(); break;
-                        case SDLK_SPACE: pilot.keySpace = true; break;
-                        case SDLK_C: pilot.keyC = true; pilot.centreStick(); break;
-                        case SDLK_R: simThread->pressEdge(Sim::Buttons::WeaponsReset); break;
-                        case SDLK_J: simThread->pressEdge(Sim::Buttons::StarterToggle); break;
-                        default: break;
-                    }
-                }
-            } else if (event.type == SDL_EVENT_KEY_UP) {
-                switch (event.key.key) {
-                    case SDLK_W: pilot.keyW = false; break;
-                    case SDLK_S: pilot.keyS = false; break;
-                    case SDLK_A: pilot.keyA = false; break;
-                    case SDLK_D: pilot.keyD = false; break;
-                    case SDLK_Q: pilot.keyQ = false; break;
-                    case SDLK_E: pilot.keyE = false; break;
-                    case SDLK_UP:   pilot.keyUp = false; break;
-                    case SDLK_DOWN: pilot.keyDown = false; break;
-                    case SDLK_SPACE: pilot.keySpace = false; break;
-                    case SDLK_C:    pilot.keyC = false; break;
-                    default: break;
-                }
-            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                if (event.button.button == SDL_BUTTON_LEFT) {
-                    pilot.mouseLeftDown = true;
-                } else if (event.button.button == SDL_BUTTON_RIGHT) {
-                    pilot.autoLevelActive = true;
-                    pilot.centreStick();
-                }
-            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-                if (event.button.button == SDL_BUTTON_LEFT) {
-                    pilot.mouseLeftDown = false;
-                }
-            } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-                pilot.throttle = std::clamp(pilot.throttle + static_cast<double>(event.wheel.y) * 0.05, 0.0, 1.0);
-            } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
-                if (pilot.mouseFlightMode) {
-                    if (std::abs(event.motion.xrel) > 2 || std::abs(event.motion.yrel) > 2) {
-                        pilot.autoLevelActive = false;
-                    }
-                    pilot.stickPitchTarget = std::clamp(pilot.stickPitchTarget - event.motion.yrel * 0.0016, -0.42, 0.42);
-                    pilot.stickRollTarget  = std::clamp(pilot.stickRollTarget  + event.motion.xrel * 0.0018, -0.38, 0.38);
-                } else {
-                    pilotHeadOffset.x = std::clamp(pilotHeadOffset.x + event.motion.xrel * 0.0004, -0.09, 0.09);
-                    pilotHeadOffset.y = std::clamp(pilotHeadOffset.y - event.motion.yrel * 0.0004, -0.06, 0.06);
-                }
             }
+            input.handleEvent(event);
         }
 
-        pilot.update(frameDt);
-        simThread->submitInput(pilot.frame());
+        const Input::PilotInputFrame in = input.sample(static_cast<float>(frameDt));
+        using Input::PilotAction;
+        if (in.wasPressed(PilotAction::Quit)) running = false;
+        if (in.wasPressed(PilotAction::HudToggle)) showHudOverlay = !showHudOverlay;
+        const Sim::PilotInputFrame simIn = Input::toSimFrame(in, controls, frameDt);
+        // Engaging auto-level, caging or resetting trim also centres the virtual stick (as in M0).
+        if (in.wasPressed(PilotAction::AutoLevel) || in.wasPressed(PilotAction::HorizonCage) ||
+            in.wasPressed(PilotAction::TrimReset)) {
+            input.mapper().virtualStick().centreStick();
+        }
+        if (const uint32_t edges = simIn.buttons & Sim::Buttons::EdgeMask) simThread->pressEdge(edges);
+        Sim::PilotInputFrame held = simIn;
+        held.buttons &= Sim::Buttons::HeldMask;
+        simThread->submitInput(held);
+        pilotHeadOffset = headOffsetFromLook(in.headYaw, in.headPitch);
 
         // Interpolate between the two newest ticks, one tick in the past (deterministic sim time).
         const Sim::TimedSnapshot& snap = simThread->latest();
