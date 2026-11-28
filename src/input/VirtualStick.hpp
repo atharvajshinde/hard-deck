@@ -24,6 +24,8 @@ public:
     void toggleMouseMode() noexcept;
 
     void step(const VirtualStickInput& in, float dt) noexcept;
+    // Zero key and mouse deflection (auto-level, cage, trim reset); throttle and head are kept.
+    void centreStick() noexcept { m_keyPitch = m_keyRoll = m_keyYaw = m_mousePitch = m_mouseRoll = 0.f; }
     void recentreHead() noexcept { m_headYaw = m_headPitch = 0.f; }
     void reset() noexcept { *this = VirtualStick(m_cfg); }
     void setThrottle(float t) noexcept;

@@ -18,6 +18,7 @@ add_executable(harddeck_tests
     test_input_curve.cpp
     test_input_bindings.cpp
     test_input_mapper.cpp
+    test_input_sim_adapter.cpp
     test_table.cpp
     test_aero_model.cpp
     test_trim.cpp

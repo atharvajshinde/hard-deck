@@ -14,6 +14,7 @@ add_library(harddeck_input STATIC
     AxisCurve.cpp
     InputBindings.cpp
     InputMapper.cpp
+    SimFrameAdapter.cpp
     VirtualStick.cpp
 )
 target_include_directories(harddeck_input PUBLIC ${PROJECT_SOURCE_DIR}/src)
