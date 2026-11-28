@@ -84,7 +84,7 @@ struct DamageState {
     bool destroyed{false};
 };
 struct WeaponStores {
-    int gunRounds{450};
+    int gunRounds{511};
 };
 
 struct AircraftTelemetry {

@@ -397,6 +397,7 @@ int main(int argc, char* argv[]) {
         hudIn.autoLevel = hudTelem.autoLevelActive;
         hudIn.targetValid = !weaponsSnap.drone.isDestroyed;
         hudIn.targetNED = weaponsSnap.drone.pos;
+        hudIn.targetVelNED = weaponsSnap.drone.vel;
         hudSymbology.build(hudIn, *hudFrame);
 
         Avionics::CautionInputs cautionIn{};

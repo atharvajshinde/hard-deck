@@ -1,5 +1,5 @@
 #include "avionics/HudSymbology.hpp"
-#include "combat/WeaponsSystem.hpp"
+#include "weapons/WeaponsSystem.hpp"
 #include "core/Atmosphere.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -146,7 +146,7 @@ TEST_CASE("Gun funnel: ownship g pulls the rounds down by 0.5*g*t^2", "[hud][gun
     for (std::size_t i = 0; i < n1; ++i) {
         INFO("tof " << f1[i].tofS);
         // Rounds fired from a 1 g level jet drop below the gun line.
-        CHECK(f1[i].centre.v < -static_cast<float>(Combat::Gun::BORE_DEPRESSION));
+        CHECK(f1[i].centre.v < -static_cast<float>(Weapons::Gun::BORE_DEPRESSION));
         // Range grows monotonically, wingspan subtends 10.7 m at that range.
         if (i > 0) CHECK(f1[i].rangeM > f1[i - 1].rangeM);
         CHECK_THAT(f1[i].halfWidth, WithinRel(5.35 / f1[i].rangeM, 1e-5));

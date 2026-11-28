@@ -44,6 +44,7 @@ struct HudInputs {
     bool autoLevel{false};
     bool targetValid{false};         // draw target designator box + range
     Core::Math::Vec3 targetNED{};    // target position (m, NED)
+    Core::Math::Vec3 targetVelNED{}; // target velocity (m/s, NED), for the gun lead solution
     double funnelWingspanM{10.7};    // EEGS wingspan setting (35 ft, F-16 default)
 };
 
@@ -80,8 +81,11 @@ struct HudFrame {
     std::array<HudFunnelPoint, HUD_FUNNEL_POINTS> funnel{};
     std::size_t funnelCount{0};
     HudReadouts readouts{};
+    bool leadValid{false};  // gun lead reticle (solution from time of flight + gravity drop)
+    HudPoint leadPoint{};
+    double leadTofS{0.0};
 
-    void clear() noexcept { lineCount = 0; textCount = 0; funnelCount = 0; readouts = {}; }
+    void clear() noexcept { lineCount = 0; textCount = 0; funnelCount = 0; readouts = {}; leadValid = false; leadPoint = {}; leadTofS = 0.0; }
 };
 
 // Field-of-view limits of the symbol area (HUD units), matched to the combiner glass in

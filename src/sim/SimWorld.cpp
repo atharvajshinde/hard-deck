@@ -5,7 +5,7 @@ namespace Sim {
 void SimWorld::reset(const SimConfig& cfg) noexcept {
     m_cfg = cfg;
     m_player.reset(cfg, WIND_NED);
-    m_weapons = Combat::WeaponsSystem{};
+    m_weapons = Weapons::WeaponsSystem{};
     m_weapons.reset(Core::Math::Vec3{0.0, 0.0, -cfg.altitude_m}, cfg.tas_ms);
     m_lastInput = PilotInputFrame{};
     m_lastInput.throttle = Aircraft::startThrottle(cfg);
