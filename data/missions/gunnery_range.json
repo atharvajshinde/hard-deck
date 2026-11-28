@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "gunnery_range",
+  "title": "Gunnery Range",
+  "category": "training",
+  "briefing": "Range is hot. A towed target drone is flying a racetrack 3 km ahead of you at 4,000 m.\n\nClose to gun range, track the drone with the funnel and put rounds on it. Conserve ammunition: you have 510 rounds of 20 mm.",
+  "player": {
+    "aircraft": "f16",
+    "spawn": { "position_ned_m": [0, 0, -4000], "heading_rad": 0, "tas_mps": 200 },
+    "fuel_kg": 2450,
+    "loadout": { "gun_rounds": 510, "stations": [null, null, null, null, null, null, null, null, null] }
+  },
+  "flights": [
+    {
+      "id": "drone1", "type": "target_drone", "side": "hostile", "skill": "rookie", "behavior": "orbit",
+      "spawn": { "position_ned_m": [3000, 0, -4000], "heading_rad": 0, "tas_mps": 150 },
+      "waypoints": [[3000, 0, -4000], [9000, 0, -4000], [9000, 4000, -4000], [3000, 4000, -4000]]
+    }
+  ],
+  "objectives": [
+    { "id": "kill_drone", "kind": "kill", "description": "Destroy the target drone", "targets": ["drone1"] }
+  ],
+  "triggers": [
+    { "condition": { "kind": "objective_complete", "objective": "kill_drone" }, "action": { "kind": "end_mission", "outcome": "success" } }
+  ],
+  "environment": { "time_of_day_h": 10.5, "qnh_pa": 101325, "wind": { "from_rad": 4.71, "speed_mps": 5 }, "visibility_m": 40000 },
+  "time_limit_s": 900
+}

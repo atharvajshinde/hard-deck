@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harddeck.local/schemas/mission.schema.json",
+  "title": "Hard Deck mission",
+  "description": "A mission file in data/missions/. All units SI (m, m/s, rad, kg, Pa, s). Positions are NED metres relative to the mission origin; altitude is positive up.",
+  "type": "object",
+  "required": ["schema_version", "id", "title", "briefing", "player", "objectives"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "title": { "type": "string", "minLength": 1 },
+    "briefing": { "type": "string", "description": "Briefing text shown in the launcher. Plain text; blank lines separate paragraphs." },
+    "category": { "enum": ["training", "bfm", "bvr", "intercept", "survival"] },
+    "player": {
+      "type": "object",
+      "required": ["spawn", "loadout"],
+      "additionalProperties": false,
+      "properties": {
+        "aircraft": { "type": "string", "default": "f16" },
+        "spawn": { "$ref": "#/$defs/spawn" },
+        "fuel_kg": { "type": "number", "minimum": 0 },
+        "loadout": { "$ref": "#/$defs/loadout" }
+      }
+    },
+    "flights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "side", "spawn"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "description": "Aircraft or entity type, e.g. f16, target_drone, bomber." },
+          "side": { "enum": ["friendly", "hostile", "neutral"] },
+          "count": { "type": "integer", "minimum": 1, "default": 1 },
+          "skill": { "enum": ["rookie", "regular", "veteran", "ace"], "default": "regular" },
+          "behavior": { "enum": ["straight_and_level", "orbit", "bfm_offensive", "bfm_defensive", "intercept", "bomber_route", "cap"] },
+          "spawn": { "$ref": "#/$defs/spawn" },
+          "loadout": { "$ref": "#/$defs/loadout" },
+          "waypoints": { "type": "array", "items": { "$ref": "#/$defs/vec3" } }
+        }
+      }
+    },
+    "objectives": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "description"],
+        "properties": {
+          "id": { "type": "string" },
+          "description": { "type": "string" },
+          "primary": { "type": "boolean", "default": true },
+          "kind": { "enum": ["kill", "survive", "intercept_before_line"] }
+        },
+        "oneOf": [
+          { "properties": { "kind": { "const": "kill" }, "targets": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }, "required": ["targets"] },
+          { "properties": { "kind": { "const": "survive" }, "duration_s": { "type": "number", "exclusiveMinimum": 0 } }, "required": ["duration_s"] },
+          { "properties": { "kind": { "const": "intercept_before_line" }, "targets": { "type": "array", "items": { "type": "string" } }, "line": { "type": "array", "items": { "$ref": "#/$defs/vec3" }, "minItems": 2, "maxItems": 2 } }, "required": ["targets", "line"] }
+        ]
+      }
+    },
+    "triggers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["condition", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "condition": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["time_elapsed", "objective_complete", "flight_destroyed", "player_in_zone"] },
+              "time_s": { "type": "number" },
+              "objective": { "type": "string" },
+              "flight": { "type": "string" },
+              "center": { "$ref": "#/$defs/vec3" },
+              "radius_m": { "type": "number" }
+            }
+          },
+          "action": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["spawn_flight", "message", "end_mission"] },
+              "flight": { "type": "string" },
+              "text": { "type": "string" },
+              "outcome": { "enum": ["success", "failure"] }
+            }
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time_of_day_h": { "type": "number", "minimum": 0, "maximum": 24 },
+        "qnh_pa": { "type": "number", "minimum": 87000, "maximum": 108500 },
+        "temperature_offset_k": { "type": "number", "description": "Offset from ISA-1976 sea-level temperature." },
+        "wind": {
+          "type": "object",
+          "properties": {
+            "from_rad": { "type": "number" },
+            "speed_mps": { "type": "number", "minimum": 0 }
+          }
+        },
+        "visibility_m": { "type": "number", "minimum": 0 },
+        "cloud_base_m": { "type": "number" }
+      }
+    },
+    "time_limit_s": { "type": "number", "exclusiveMinimum": 0 }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3,
+      "description": "NED position [north_m, east_m, down_m]."
+    },
+    "spawn": {
+      "type": "object",
+      "required": ["position_ned_m", "heading_rad", "tas_mps"],
+      "additionalProperties": false,
+      "properties": {
+        "position_ned_m": { "$ref": "#/$defs/vec3" },
+        "heading_rad": { "type": "number" },
+        "pitch_rad": { "type": "number", "default": 0 },
+        "tas_mps": { "type": "number", "minimum": 0 }
+      }
+    },
+    "loadout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gun_rounds": { "type": "integer", "minimum": 0 },
+        "stations": {
+          "type": "array",
+          "maxItems": 9,
+          "items": { "type": ["string", "null"], "description": "Store name per station 1..9, null = empty." }
+        }
+      }
+    }
+  }
+}
