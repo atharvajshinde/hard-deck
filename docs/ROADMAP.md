@@ -112,6 +112,7 @@ launcher/     Qt6 front end (extended)
 - **Standby instruments** reuse the existing needle and drum physics: standby ADI, ASI and altimeter. Also add engine, fuel and hydraulic gauges, and a caution/warning panel with a master caution. Remove the 32 fake dials.
 - **Cockpit model:** move from procedural boxes to a glTF model loaded with cgltf. Keep a procedural fallback.
 - **Head look:** mouse free‑look, padlock (snap view to target), and opentrack UDP input for TrackIR‑style head tracking on Linux.
+- **Status (branch `m3/hud-cockpit`):** done: HUD (ladder, FPM, CAS/alt/heading scales, G/Mach/AoA, EEGS funnel, TD box) collimated on the combiner; standby ASI/ADI/altimeter, engine/fuel/hydraulic/DC gauges, caution panel with MASTER CAUTION/WARN; mouse free‑look. Still open: missile seeker symbology (with M4), MFDs, glTF cockpit, padlock, opentrack.
 
 ### M4. Weapons and sensors
 - **Gun:** M61A1‑class, 6000 rpm, 511 rounds. Rounds spawn per tick with a sub‑tick time offset. Projectile drag uses a Mach‑dependent Cd table. Muzzle offset at the left wing root. Hits use swept segment‑vs‑hitbox collision.
