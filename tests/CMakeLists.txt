@@ -18,6 +18,9 @@ add_executable(harddeck_tests
     test_input_curve.cpp
     test_input_bindings.cpp
     test_input_mapper.cpp
+    test_table.cpp
+    test_aero_model.cpp
+    test_trim.cpp
 )
 target_link_libraries(harddeck_tests PRIVATE harddeck_sim harddeck_input Catch2::Catch2WithMain)
 
