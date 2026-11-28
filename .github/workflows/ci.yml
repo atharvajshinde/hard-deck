@@ -17,7 +17,7 @@ jobs:
             libepoxy-dev libgl-dev libegl-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
             libxss-dev libasound2-dev libpulse-dev libdrm-dev libgbm-dev libudev-dev \
-            libdbus-1-dev libnlohmann-json3-dev
+            libdbus-1-dev nlohmann-json3-dev
 
       - name: Cache SDL3
         id: sdl-cache
