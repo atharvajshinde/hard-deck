@@ -58,6 +58,8 @@ add_library(harddeck_sim STATIC
     src/fdm/AeroData.cpp
     src/fdm/AeroModel.cpp
     src/fdm/Trim.cpp
+    src/avionics/HudSymbology.cpp
+    src/avionics/CautionPanel.cpp
 )
 target_include_directories(harddeck_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(harddeck_sim PUBLIC harddeck_options Threads::Threads)
