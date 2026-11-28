@@ -60,7 +60,7 @@ bool stateIsFinite(const Core::Math::SimulationState& s) noexcept {
 // Hands-off pilot: SAS on, trimmed, throttle from the config.
 Sim::PilotInputFrame defaultFrame(const Sim::SimConfig& cfg) noexcept {
     Sim::PilotInputFrame f{};
-    f.throttle = cfg.throttle;
+    f.throttle = Sim::Aircraft::startThrottle(cfg);
     return f;
 }
 
@@ -126,7 +126,7 @@ void printUsage() {
     std::printf(
         "Usage: harddeck [options]\n"
         "  --alt=M --tas=MS --fuel=KG --qnh=PA     Initial conditions\n"
-        "  --throttle=0..1                         Initial throttle (default 0.75)\n"
+        "  --throttle=0..1                         Initial throttle (default: trimmed)\n"
         "  --pitot-heat=0|1 --cold-dark=0|1        Systems configuration\n"
         "  --width=PX --height=PX                  Window size (default 1920x1080)\n"
         "  --pin-cores                             Pin the sim thread to core 0\n"
@@ -273,7 +273,7 @@ int main(int argc, char* argv[]) {
         std::string err;
         if (!input.init(err)) std::fprintf(stderr, "Warning: %s (keyboard/mouse only)\n", err.c_str());
     }
-    input.mapper().virtualStick().setThrottle(static_cast<float>(cfg.throttle));
+    input.mapper().virtualStick().setThrottle(static_cast<float>(Sim::Aircraft::startThrottle(cfg)));
     Input::SimControlLatch controls{};
 
     auto simThread = std::make_unique<Sim::SimThread>(driver, *world);

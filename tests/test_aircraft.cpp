@@ -72,15 +72,18 @@ TEST_CASE("Gun fires from SimWorld, uses ammo and feeds recoil", "[aircraft][wea
 
 TEST_CASE("SAS yaw damper keeps sideslip small after a bank", "[aircraft][flcs]") {
     // Regression: M0's yaw-rate term had the wrong sign (Cndr < 0) and diverged into dutch roll.
+    // A ~200 deg/s roll on the S&L aero briefly builds ~3 deg of sideslip; it must then damp out.
     auto w = std::make_unique<SimWorld>();
     PilotInputFrame f{};
     f.stickRoll = 0.9;
     run(*w, f, 1.3);
     f.stickRoll = 0.0;
-    double maxBeta = 0.0;
+    double maxBeta = 0.0, lateBeta = 0.0;
     for (int i = 0; i < 20 * 120; ++i) {
         w->step(f);
         maxBeta = std::max(maxBeta, std::abs(w->playerState().beta));
+        if (i > 15 * 120) lateBeta = std::max(lateBeta, std::abs(w->playerState().beta));
     }
-    CHECK(maxBeta < 0.02); // rad, about 1.1 deg
+    CHECK(maxBeta < 0.07);   // rad, ~4 deg
+    CHECK(lateBeta < 0.005); // rad, ~0.3 deg: damped, not pumping
 }

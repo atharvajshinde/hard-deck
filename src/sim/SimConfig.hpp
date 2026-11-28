@@ -15,7 +15,7 @@ struct SimConfig {
     double tas_ms{185.0};
     double fuel_kg{2450.0};
     double qnh_pa{101325.0};
-    double throttle{0.75};
+    double throttle{-1.0};     // < 0: the trim throttle for this start condition
     uint8_t pitotHeat{1};
     uint8_t coldAndDark{0};
     uint8_t reserved[6]{};
