@@ -100,6 +100,7 @@ add_executable(harddeck
     src/main.cpp
     src/render/GLContext.cpp
     src/render/CockpitMeshRenderer.cpp
+    src/render/HudRenderer.cpp
     src/render/ShaderLibrary.cpp
     src/audio/SimAudio.cpp
     ${EMBEDDED_SHADERS_CPP}

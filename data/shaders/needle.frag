@@ -16,6 +16,10 @@ layout(std140, binding = 0) uniform PerFrameData {
     vec4 uSunDirNED;
     vec4 uDroneParams;
     vec4 uPlayerPosNED;
+    vec4 uCamRight;
+    vec4 uCamUp;
+    vec4 uCamFwd;
+    vec4 uStandby;
 };
 
 out vec4 FragColor;
@@ -31,8 +35,6 @@ void main() {
     // Distinguish primary pointers
     if (abs(vInstanceID - 1.0) < 0.5) {
         needleColor = vec3(0.98, 0.75, 0.15); // Mach pointer (yellow-striped)
-    } else if (abs(vInstanceID - 32.0) < 0.5) {
-        needleColor = vec3(0.12, 0.12, 0.14); // Inclinometer glass slip ball (heavy black agate)
     }
 
     vec3 ambient = needleColor * 0.65;

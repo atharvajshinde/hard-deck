@@ -1,5 +1,7 @@
 #include "render/CockpitMeshRenderer.hpp"
+#include "render/GlyphAtlas.hpp"
 #include "render/ShaderPipeline.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -24,9 +26,9 @@ CockpitMeshRenderer::~CockpitMeshRenderer() noexcept {
     if (m_needleVBO) glDeleteBuffers(1, &m_needleVBO);
     if (m_needleIBO) glDeleteBuffers(1, &m_needleIBO);
     if (m_needleVAO) glDeleteVertexArrays(1, &m_needleVAO);
-    if (m_sightVBO) glDeleteBuffers(1, &m_sightVBO);
-    if (m_sightIBO) glDeleteBuffers(1, &m_sightIBO);
-    if (m_sightVAO) glDeleteVertexArrays(1, &m_sightVAO);
+    if (m_combinerVBO) glDeleteBuffers(1, &m_combinerVBO);
+    if (m_combinerIBO) glDeleteBuffers(1, &m_combinerIBO);
+    if (m_combinerVAO) glDeleteVertexArrays(1, &m_combinerVAO);
     if (m_worldVAO) glDeleteVertexArrays(1, &m_worldVAO);
     if (m_droneVBO) glDeleteBuffers(1, &m_droneVBO);
     if (m_droneIBO) glDeleteBuffers(1, &m_droneIBO);
@@ -37,7 +39,7 @@ CockpitMeshRenderer::~CockpitMeshRenderer() noexcept {
     if (m_particleVAO) glDeleteVertexArrays(1, &m_particleVAO);
     if (m_cockpitProg) glDeleteProgram(m_cockpitProg);
     if (m_needleProg) glDeleteProgram(m_needleProg);
-    if (m_sightProg) glDeleteProgram(m_sightProg);
+    if (m_combinerProg) glDeleteProgram(m_combinerProg);
     if (m_worldProg) glDeleteProgram(m_worldProg);
     if (m_droneProg) glDeleteProgram(m_droneProg);
     if (m_tracerProg) glDeleteProgram(m_tracerProg);
@@ -55,8 +57,8 @@ bool CockpitMeshRenderer::initialize() noexcept {
     m_needleProg = ShaderPipeline::createProgram(
         "needle.vert", "needle.frag"
     );
-    m_sightProg = ShaderPipeline::createProgram(
-        "sight.vert", "sight.frag"
+    m_combinerProg = ShaderPipeline::createProgram(
+        "combiner.vert", "combiner.frag"
     );
     m_worldProg = ShaderPipeline::createProgram(
         "world.vert", "world.frag"
@@ -74,7 +76,7 @@ bool CockpitMeshRenderer::initialize() noexcept {
         "text.vert", "text.frag"
     );
 
-    if (!m_cockpitProg || !m_needleProg || !m_sightProg || !m_worldProg || !m_droneProg || !m_tracerProg || !m_particleProg || !m_textProg) {
+    if (!m_cockpitProg || !m_needleProg || !m_combinerProg || !m_worldProg || !m_droneProg || !m_tracerProg || !m_particleProg || !m_textProg) {
         return false;
     }
 
@@ -176,21 +178,51 @@ bool CockpitMeshRenderer::initialize() noexcept {
     buildProceduralCockpitGeometry();
     buildProceduralDroneGeometry();
 
+    if (!m_hud.initialize(m_fontTexture)) {
+        return false;
+    }
+
     return (m_mappedPerFrameUBO != nullptr && m_mappedInstrumentUBO != nullptr);
 }
 
-void CockpitMeshRenderer::buildProceduralCockpitGeometry() noexcept {
-    // 32 Instruments arranged in the lower console (4 rows x 8 columns)
-    // Centered well below the forward view so the pilot has a panoramic view of the sky & horizon
-    for (size_t i = 0; i < Systems::Avionics::MAX_COCKPIT_NEEDLES; ++i) {
-        size_t row = i / 8;
-        size_t col = i % 8;
-        double cx = -0.315 + static_cast<double>(col) * 0.090;
-        double cy = -0.020 - static_cast<double>(row) * 0.082;
-        double cz = -0.550;
-        m_dialCenters[i] = Core::Math::Vec3{cx, cy, cz};
-    }
+namespace {
 
+constexpr float PANEL_Z = -0.560f;
+constexpr float GAUGE_R = 0.040f;   // half-size of a gauge quad (face radius = 0.82 * GAUGE_R)
+constexpr float ROW_TOP_Y = -0.020f;
+constexpr float ROW_BOT_Y = -0.105f;
+
+// F-16-flavoured layout: standby flight instruments centre-top, engine gauges left, fuel and
+// hydraulics right, caution panel centre-bottom (below the standby ADI).
+constexpr std::array<GaugeLayout, GAUGE_COUNT> kGauges{{
+    {GaugeId::Ftit,       -0.33f, ROW_TOP_Y, "FTIT"},
+    {GaugeId::Rpm,        -0.22f, ROW_TOP_Y, "RPM"},
+    {GaugeId::Asi,        -0.11f, ROW_TOP_Y, "AIRSPEED"},
+    {GaugeId::StandbyAdi,  0.00f, ROW_TOP_Y, "STBY ADI"},
+    {GaugeId::Altimeter,   0.11f, ROW_TOP_Y, "ALT"},
+    {GaugeId::Vvi,         0.22f, ROW_TOP_Y, "VVI"},
+    {GaugeId::Fuel,        0.33f, ROW_TOP_Y, "FUEL"},
+    {GaugeId::Elec,       -0.33f, ROW_BOT_Y, "DC VOLTS"},
+    {GaugeId::Fan,        -0.22f, ROW_BOT_Y, "FAN N1"},
+    {GaugeId::HydA,        0.22f, ROW_BOT_Y, "HYD A"},
+    {GaugeId::HydB,        0.33f, ROW_BOT_Y, "HYD B"},
+}};
+
+[[nodiscard]] const GaugeLayout& gauge(GaugeId id) noexcept {
+    for (const auto& g : kGauges) {
+        if (g.id == id) return g;
+    }
+    return kGauges[0];
+}
+
+// Caution panel: 4 x 2 annunciators below the standby ADI.
+constexpr float CAUTION_X0 = -0.136f, CAUTION_Y1 = -0.072f;
+constexpr float CAUTION_W = 0.064f, CAUTION_H = 0.030f, CAUTION_GAP = 0.0040f;
+constexpr int CAUTION_COLS = 4;
+
+} // namespace
+
+void CockpitMeshRenderer::buildProceduralCockpitGeometry() noexcept {
     constexpr size_t MAX_VERTS = 2048;
     constexpr size_t MAX_INDICES = 4096;
     std::array<CockpitVertex, MAX_VERTS> verts{};
@@ -238,19 +270,30 @@ void CockpitMeshRenderer::buildProceduralCockpitGeometry() noexcept {
     addQuad({-0.52, -0.06,  0.35}, {-0.44, -0.06, -0.56}, {-0.46, -0.02, -0.56}, {-0.54, -0.02,  0.35}, 0.3f, 0.60f, 0.0f, 0.85f);
     addQuad({ 0.44, -0.06, -0.56}, { 0.52, -0.06,  0.35}, { 0.54, -0.02,  0.35}, { 0.46, -0.02, -0.56}, 0.3f, 0.60f, 0.0f, 0.85f);
 
-    // 7. Reflector Sight Pedestal on glare shield centerline
-    addQuad({-0.070, 0.050, -0.440}, { 0.070, 0.050, -0.440}, { 0.070, 0.110, -0.440}, {-0.070, 0.110, -0.440}, 0.35f, 0.55f, 0.0f, 0.95f);
+    // 7. HUD pedestal on the glare shield centreline, and the combiner frame posts.
+    addQuad({-0.135, 0.050, -0.430}, { 0.135, 0.050, -0.430}, { 0.135, 0.080, -0.430}, {-0.135, 0.080, -0.430}, 0.35f, 0.55f, 0.0f, 0.90f);
+    addQuad({-0.135, 0.080, -0.430}, { 0.135, 0.080, -0.430}, { 0.135, 0.080, -0.470}, {-0.135, 0.080, -0.470}, 0.35f, 0.60f, 0.0f, 0.85f);
+    for (double x : {-static_cast<double>(CombinerGeometry::X_HALF) - 0.004, static_cast<double>(CombinerGeometry::X_HALF) + 0.004}) {
+        addQuad({x - 0.004, CombinerGeometry::BOTTOM_Y, CombinerGeometry::BOTTOM_Z},
+                {x + 0.004, CombinerGeometry::BOTTOM_Y, CombinerGeometry::BOTTOM_Z},
+                {x + 0.004, CombinerGeometry::TOP_Y, CombinerGeometry::TOP_Z},
+                {x - 0.004, CombinerGeometry::TOP_Y, CombinerGeometry::TOP_Z}, 0.6f, 0.35f, 0.0f, 0.95f);
+    }
 
-    // 8. 32 Individual Gauge Faces
-    for (size_t i = 0; i < Systems::Avionics::MAX_COCKPIT_NEEDLES; ++i) {
-        Core::Math::Vec3 c = m_dialCenters[i];
-        double r = 0.038;
-        float gaugeTag = static_cast<float>(i + 1);
-        addQuad({c.x - r, c.y - r, c.z + 0.002},
-                {c.x + r, c.y - r, c.z + 0.002},
-                {c.x + r, c.y + r, c.z + 0.002},
-                {c.x - r, c.y + r, c.z + 0.002},
-                0.15f, 0.35f, gaugeTag, 1.0f);
+    // 8. Instrument faces.
+    for (const auto& g : kGauges) {
+        const double r = GAUGE_R;
+        const double cx = g.x, cy = g.y, cz = PANEL_Z + 0.002;
+        addQuad({cx - r, cy - r, cz}, {cx + r, cy - r, cz}, {cx + r, cy + r, cz}, {cx - r, cy + r, cz},
+                0.15f, 0.35f, static_cast<float>(g.id), 1.0f);
+    }
+
+    // 9. Caution panel and lamp housings (dark recessed plates; lamps are drawn in the text pass).
+    {
+        const double x0 = CAUTION_X0 - 0.006, x1 = -CAUTION_X0 + 0.006;
+        const double y1 = CAUTION_Y1 + 0.006, y0 = CAUTION_Y1 - 2.0 * CAUTION_H - CAUTION_GAP - 0.006;
+        addQuad({x0, y0, PANEL_Z + 0.001}, {x1, y0, PANEL_Z + 0.001}, {x1, y1, PANEL_Z + 0.001}, {x0, y1, PANEL_Z + 0.001},
+                0.1f, 0.9f, 0.0f, 0.55f);
     }
 
     m_cockpitIndexCount = static_cast<GLsizei>(iCount);
@@ -303,16 +346,17 @@ void CockpitMeshRenderer::buildProceduralCockpitGeometry() noexcept {
     m_needleIndexCount = 12;
     setupVAO(m_needleVAO, m_needleVBO, m_needleIBO, needleVerts.data(), needleVerts.size(), needleIdx.data(), needleIdx.size());
 
-    // Optical Reflector Sight Glass: Mounted on top of glare shield, centered at eye level
-    std::array<CockpitVertex, 4> sightVerts{{
-        {-0.080f, 0.110f, -0.435f, 0.0f, 0.707f, 0.707f, 0.0f, 0.0f, 0.0f, 0.05f, 1.0f, 1.0f},
-        { 0.080f, 0.110f, -0.435f, 0.0f, 0.707f, 0.707f, 1.0f, 0.0f, 0.0f, 0.05f, 1.0f, 1.0f},
-        { 0.080f, 0.270f, -0.505f, 0.0f, 0.707f, 0.707f, 1.0f, 1.0f, 0.0f, 0.05f, 1.0f, 1.0f},
-        {-0.080f, 0.270f, -0.505f, 0.0f, 0.707f, 0.707f, 0.0f, 1.0f, 0.0f, 0.05f, 1.0f, 1.0f}
+    // HUD combiner glass (see CombinerGeometry; the HUD fragment shader masks against the same quad).
+    constexpr float CX = CombinerGeometry::X_HALF;
+    std::array<CockpitVertex, 4> combinerVerts{{
+        {-CX, CombinerGeometry::BOTTOM_Y, CombinerGeometry::BOTTOM_Z, 0.0f, 0.27f, 0.96f, 0.0f, 0.0f, 0.0f, 0.05f, 0.0f, 1.0f},
+        { CX, CombinerGeometry::BOTTOM_Y, CombinerGeometry::BOTTOM_Z, 0.0f, 0.27f, 0.96f, 1.0f, 0.0f, 0.0f, 0.05f, 0.0f, 1.0f},
+        { CX, CombinerGeometry::TOP_Y,    CombinerGeometry::TOP_Z,    0.0f, 0.27f, 0.96f, 1.0f, 1.0f, 0.0f, 0.05f, 0.0f, 1.0f},
+        {-CX, CombinerGeometry::TOP_Y,    CombinerGeometry::TOP_Z,    0.0f, 0.27f, 0.96f, 0.0f, 1.0f, 0.0f, 0.05f, 0.0f, 1.0f}
     }};
     std::array<uint32_t, 6> quadIdx{0, 1, 2, 0, 2, 3};
-    m_sightIndexCount = 6;
-    setupVAO(m_sightVAO, m_sightVBO, m_sightIBO, sightVerts.data(), sightVerts.size(), quadIdx.data(), quadIdx.size());
+    m_combinerIndexCount = 6;
+    setupVAO(m_combinerVAO, m_combinerVBO, m_combinerIBO, combinerVerts.data(), combinerVerts.size(), quadIdx.data(), quadIdx.size());
 }
 
 void CockpitMeshRenderer::buildProceduralDroneGeometry() noexcept {
@@ -400,20 +444,6 @@ void CockpitMeshRenderer::buildProceduralDroneGeometry() noexcept {
 
 namespace {
 
-inline void getGlyphUV(char c, float& u0, float& v0, float& u1, float& v1) noexcept {
-    int idx = static_cast<int>(c) - 32;
-    if (idx < 0 || idx >= 96) idx = 0;
-    int col = idx % 16;
-    int row = idx / 16;
-    float gx = static_cast<float>(col * 32);
-    float gy = static_cast<float>(row * 36);
-
-    u0 = gx / 512.0f;
-    u1 = (gx + 32.0f) / 512.0f;
-    v0 = (256.0f - gy) / 256.0f;
-    v1 = (256.0f - (gy + 36.0f)) / 256.0f;
-}
-
 template <size_t N>
 inline void addBox2D(
     std::array<TextVertex, N>& buf, size_t& vCount,
@@ -424,74 +454,80 @@ inline void addBox2D(
     buf[vCount++] = {x0, y1, z, -1.0f, -1.0f, r, g, b, a, 1.0f};
     buf[vCount++] = {x0, y0, z, -1.0f, -1.0f, r, g, b, a, 1.0f};
     buf[vCount++] = {x1, y1, z, -1.0f, -1.0f, r, g, b, a, 1.0f};
-
     buf[vCount++] = {x1, y1, z, -1.0f, -1.0f, r, g, b, a, 1.0f};
     buf[vCount++] = {x0, y0, z, -1.0f, -1.0f, r, g, b, a, 1.0f};
     buf[vCount++] = {x1, y0, z, -1.0f, -1.0f, r, g, b, a, 1.0f};
 }
 
+// Screen-space text; capH is the capital height in NDC (y), aspect corrects the width.
 template <size_t N>
 inline void addText2D(
     std::array<TextVertex, N>& buf, size_t& vCount,
-    float startX, float startY, float charW, float charH,
+    float startX, float capBottomY, float capH, float aspect,
     std::string_view text,
     float r, float g, float b, float a, float z = 0.999f
 ) noexcept {
-    float curX = startX;
+    const float adv = GlyphMetrics::ADVANCE * capH / aspect;
+    const float w = GlyphMetrics::WIDTH * capH / aspect;
+    const float top = capBottomY + capH + GlyphMetrics::ABOVE_CAP * capH;
+    const float bottom = top - GlyphMetrics::HEIGHT * capH;
+    float x = startX;
     for (char ch : text) {
         if (vCount + 6 > N) break;
-        if (ch == ' ') {
-            curX += charW;
-            continue;
+        if (ch != ' ') {
+            const GlyphBox gb = GlyphMetrics::box(ch);
+            buf[vCount++] = {x, top, z, gb.u0, gb.v0, r, g, b, a, 1.0f};
+            buf[vCount++] = {x, bottom, z, gb.u0, gb.v1, r, g, b, a, 1.0f};
+            buf[vCount++] = {x + w, top, z, gb.u1, gb.v0, r, g, b, a, 1.0f};
+            buf[vCount++] = {x + w, top, z, gb.u1, gb.v0, r, g, b, a, 1.0f};
+            buf[vCount++] = {x, bottom, z, gb.u0, gb.v1, r, g, b, a, 1.0f};
+            buf[vCount++] = {x + w, bottom, z, gb.u1, gb.v1, r, g, b, a, 1.0f};
         }
-        float u0, v0, u1, v1;
-        getGlyphUV(ch, u0, v0, u1, v1);
-        float x0 = curX;
-        float x1 = curX + charW;
-        float y0 = startY;
-        float y1 = startY + charH;
-
-        buf[vCount++] = {x0, y1, z, u0, v0, r, g, b, a, 1.0f};
-        buf[vCount++] = {x0, y0, z, u0, v1, r, g, b, a, 1.0f};
-        buf[vCount++] = {x1, y1, z, u1, v0, r, g, b, a, 1.0f};
-
-        buf[vCount++] = {x1, y1, z, u1, v0, r, g, b, a, 1.0f};
-        buf[vCount++] = {x0, y0, z, u0, v1, r, g, b, a, 1.0f};
-        buf[vCount++] = {x1, y0, z, u1, v1, r, g, b, a, 1.0f};
-
-        curX += charW;
+        x += adv;
     }
 }
 
+// Flat box on a panel plane z = const (cockpit space), drawn with the text program.
 template <size_t N>
-inline void addText3D(
+inline void addBox3D(
     std::array<TextVertex, N>& buf, size_t& vCount,
-    const Core::Math::Vec3& origin,
-    const Core::Math::Vec3& rightDir,
-    const Core::Math::Vec3& upDir,
-    float charW, float charH,
+    float x0, float y0, float x1, float y1, float z,
+    float r, float g, float b, float a
+) noexcept {
+    if (vCount + 6 > N) return;
+    buf[vCount++] = {x0, y1, z, -1.0f, -1.0f, r, g, b, a, 0.0f};
+    buf[vCount++] = {x0, y0, z, -1.0f, -1.0f, r, g, b, a, 0.0f};
+    buf[vCount++] = {x1, y1, z, -1.0f, -1.0f, r, g, b, a, 0.0f};
+    buf[vCount++] = {x1, y1, z, -1.0f, -1.0f, r, g, b, a, 0.0f};
+    buf[vCount++] = {x0, y0, z, -1.0f, -1.0f, r, g, b, a, 0.0f};
+    buf[vCount++] = {x1, y0, z, -1.0f, -1.0f, r, g, b, a, 0.0f};
+}
+
+// Text centred on (cx, cy) on a panel plane z = const; capH = capital height (m).
+template <size_t N>
+inline void addLabel3D(
+    std::array<TextVertex, N>& buf, size_t& vCount,
+    float cx, float cy, float z, float capH,
     std::string_view text,
     float r, float g, float b, float a
 ) noexcept {
-    for (size_t i = 0; i < text.size(); ++i) {
-        char ch = text[i];
+    const float adv = GlyphMetrics::ADVANCE * capH;
+    const float w = GlyphMetrics::WIDTH * capH;
+    const float top = cy + 0.5f * capH + GlyphMetrics::ABOVE_CAP * capH;
+    const float bottom = top - GlyphMetrics::HEIGHT * capH;
+    float x = cx - 0.5f * adv * static_cast<float>(text.size());
+    for (char ch : text) {
         if (vCount + 6 > N) break;
-        if (ch == ' ') continue;
-        float u0, v0, u1, v1;
-        getGlyphUV(ch, u0, v0, u1, v1);
-
-        Core::Math::Vec3 p0 = origin + rightDir * (static_cast<double>(i) * charW) + upDir * charH;
-        Core::Math::Vec3 p1 = origin + rightDir * (static_cast<double>(i + 1) * charW) + upDir * charH;
-        Core::Math::Vec3 p2 = origin + rightDir * (static_cast<double>(i + 1) * charW);
-        Core::Math::Vec3 p3 = origin + rightDir * (static_cast<double>(i) * charW);
-
-        buf[vCount++] = {static_cast<float>(p0.x), static_cast<float>(p0.y), static_cast<float>(p0.z), u0, v0, r, g, b, a, 0.0f};
-        buf[vCount++] = {static_cast<float>(p3.x), static_cast<float>(p3.y), static_cast<float>(p3.z), u0, v1, r, g, b, a, 0.0f};
-        buf[vCount++] = {static_cast<float>(p1.x), static_cast<float>(p1.y), static_cast<float>(p1.z), u1, v0, r, g, b, a, 0.0f};
-
-        buf[vCount++] = {static_cast<float>(p1.x), static_cast<float>(p1.y), static_cast<float>(p1.z), u1, v0, r, g, b, a, 0.0f};
-        buf[vCount++] = {static_cast<float>(p3.x), static_cast<float>(p3.y), static_cast<float>(p3.z), u0, v1, r, g, b, a, 0.0f};
-        buf[vCount++] = {static_cast<float>(p2.x), static_cast<float>(p2.y), static_cast<float>(p2.z), u1, v1, r, g, b, a, 0.0f};
+        if (ch != ' ') {
+            const GlyphBox gb = GlyphMetrics::box(ch);
+            buf[vCount++] = {x, top, z, gb.u0, gb.v0, r, g, b, a, 0.0f};
+            buf[vCount++] = {x, bottom, z, gb.u0, gb.v1, r, g, b, a, 0.0f};
+            buf[vCount++] = {x + w, top, z, gb.u1, gb.v0, r, g, b, a, 0.0f};
+            buf[vCount++] = {x + w, top, z, gb.u1, gb.v0, r, g, b, a, 0.0f};
+            buf[vCount++] = {x, bottom, z, gb.u0, gb.v1, r, g, b, a, 0.0f};
+            buf[vCount++] = {x + w, bottom, z, gb.u1, gb.v1, r, g, b, a, 0.0f};
+        }
+        x += adv;
     }
 }
 
@@ -501,17 +537,20 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
     const Core::Math::SimulationState& sim,
     const Systems::Avionics::CockpitPanelSnapshot& panel,
     const Combat::WeaponsRenderSnapshot& weapons,
-    const Core::Math::Vec3& pilotHeadOffset,
+    const HeadLook& look,
     float aspect,
-    const FlightHudTelemetry& hud
+    const FlightHudTelemetry& hud,
+    const Avionics::HudFrame& hudFrame,
+    const Avionics::CautionPanel& cautions
 ) noexcept {
-    // Combat Fighter Eye Position: Elevated above the glare shield for expansive forward visibility
-    Core::Math::Vec3 eye = Core::Math::Vec3{0.0, 0.22, 0.12} + pilotHeadOffset;
-    Core::Math::Vec3 target = eye + Core::Math::Vec3{0.0, -0.04, -1.0};
-    Core::Math::Mat4f view = Core::Math::Mat4f::lookAt(eye, target, Core::Math::Vec3{0.0, 1.0, 0.0});
-    Core::Math::Mat4f proj = Core::Math::Mat4f::perspectiveReverseZ(
-        static_cast<float>(55.0 * Core::Math::DEG2RAD), aspect, 0.05f
-    );
+    // Design eye position, above the glare shield; free-look rotates the view about it.
+    const Core::Math::Vec3 eye{0.0, 0.22, 0.12};
+    const Core::Math::Vec3 camFwd = look.forward();
+    const Core::Math::Vec3 camUp = look.up();
+    const Core::Math::Vec3 camRight = camFwd.cross(camUp).normalized();
+    Core::Math::Mat4f view = Core::Math::Mat4f::lookAt(eye, eye + camFwd, camUp);
+    const float fovY = static_cast<float>(FOV_Y_DEG * Core::Math::DEG2RAD);
+    Core::Math::Mat4f proj = Core::Math::Mat4f::perspectiveReverseZ(fovY, aspect, 0.05f);
 
     // Fixed Sun Vector in NED Earth frame (anchored in South-East sky)
     Core::Math::Vec3 sunNED{0.55, 0.40, -0.73};
@@ -528,219 +567,66 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
     };
     sunLightGL = sunLightGL.normalized();
 
-    // Update persistent mapped PerFrame UBO
-    m_mappedPerFrameUBO->viewProj = proj * view;
-    m_mappedPerFrameUBO->bodyToWorld = Core::Math::Mat4f::fromQuat(sim.attitude);
+    PerFrameUBOData& ubo = *m_mappedPerFrameUBO;
+    ubo.viewProj = proj * view;
+    ubo.bodyToWorld = Core::Math::Mat4f::fromQuat(sim.attitude);
 
-    m_mappedPerFrameUBO->cameraPos[0] = static_cast<float>(eye.x);
-    m_mappedPerFrameUBO->cameraPos[1] = static_cast<float>(eye.y);
-    m_mappedPerFrameUBO->cameraPos[2] = static_cast<float>(eye.z);
-    m_mappedPerFrameUBO->cameraPos[3] = aspect;
+    auto set4 = [](float (&dst)[4], const Core::Math::Vec3& v, float w) {
+        dst[0] = static_cast<float>(v.x);
+        dst[1] = static_cast<float>(v.y);
+        dst[2] = static_cast<float>(v.z);
+        dst[3] = w;
+    };
+    set4(ubo.cameraPos, eye, aspect);
+    set4(ubo.sunDir, sunLightGL, 0.0f);
+    set4(ubo.sunDirNED, sunNED, 0.0f);
+    set4(ubo.camRight, camRight, 0.0f);
+    set4(ubo.camUp, camUp, 0.0f);
+    set4(ubo.camFwd, camFwd, std::tan(0.5f * fovY));
+    ubo.standby[0] = panel.horizon_pitch_rad;
+    ubo.standby[1] = panel.horizon_roll_rad;
 
-    m_mappedPerFrameUBO->sunDir[0] = static_cast<float>(sunLightGL.x);
-    m_mappedPerFrameUBO->sunDir[1] = static_cast<float>(sunLightGL.y);
-    m_mappedPerFrameUBO->sunDir[2] = static_cast<float>(sunLightGL.z);
-    m_mappedPerFrameUBO->sunDir[3] = 0.0f;
-
-    m_mappedPerFrameUBO->sunDirNED[0] = static_cast<float>(sunNED.x);
-    m_mappedPerFrameUBO->sunDirNED[1] = static_cast<float>(sunNED.y);
-    m_mappedPerFrameUBO->sunDirNED[2] = static_cast<float>(sunNED.z);
-    m_mappedPerFrameUBO->sunDirNED[3] = 0.0f;
-
-    m_mappedPerFrameUBO->backlightColor[0] = 1.0f;
-    m_mappedPerFrameUBO->backlightColor[1] = 0.65f;
-    m_mappedPerFrameUBO->backlightColor[2] = 0.28f;
-    m_mappedPerFrameUBO->backlightColor[3] = std::max(panel.panel_backlight_intensity, 0.70f);
-
-    auto sight = OpticalReflectorSight::computeSightState(sim, panel.sight_filament_voltage, 0.95f);
-    std::memcpy(m_mappedPerFrameUBO->lensApertureCenter, sight.lensApertureCenter, sizeof(float) * 4);
-    std::memcpy(m_mappedPerFrameUBO->boresightDir, sight.boresightDir, sizeof(float) * 4);
-    std::memcpy(m_mappedPerFrameUBO->filamentColor, sight.filamentColor, sizeof(float) * 4);
+    ubo.backlightColor[0] = 1.0f;
+    ubo.backlightColor[1] = 0.65f;
+    ubo.backlightColor[2] = 0.28f;
+    ubo.backlightColor[3] = std::max(panel.panel_backlight_intensity, 0.70f);
 
     Core::Math::Vec3 euler = sim.attitude.toEulerAngles();
-    m_mappedPerFrameUBO->worldParams[0] = static_cast<float>(euler.y); // pitch
-    m_mappedPerFrameUBO->worldParams[1] = static_cast<float>(euler.x); // roll
-    m_mappedPerFrameUBO->worldParams[2] = static_cast<float>(euler.z); // yaw
-    m_mappedPerFrameUBO->worldParams[3] = static_cast<float>(-sim.ned_position.z); // altitude MSL
+    ubo.worldParams[0] = static_cast<float>(euler.y); // pitch
+    ubo.worldParams[1] = static_cast<float>(euler.x); // roll
+    ubo.worldParams[2] = static_cast<float>(euler.z); // yaw
+    ubo.worldParams[3] = static_cast<float>(-sim.ned_position.z); // altitude MSL
 
-    m_mappedPerFrameUBO->droneParams[0] = weapons.drone.hitFlashTimer;
-    m_mappedPerFrameUBO->droneParams[1] = weapons.drone.health / 100.0f;
-    m_mappedPerFrameUBO->droneParams[2] = weapons.drone.isDestroyed ? 1.0f : 0.0f;
-    m_mappedPerFrameUBO->droneParams[3] = 0.0f;
+    ubo.droneParams[0] = weapons.drone.hitFlashTimer;
+    ubo.droneParams[1] = weapons.drone.health / 100.0f;
+    ubo.droneParams[2] = weapons.drone.isDestroyed ? 1.0f : 0.0f;
+    ubo.droneParams[3] = 0.0f;
 
-    m_mappedPerFrameUBO->playerPosNED[0] = static_cast<float>(sim.ned_position.x);
-    m_mappedPerFrameUBO->playerPosNED[1] = static_cast<float>(sim.ned_position.y);
-    m_mappedPerFrameUBO->playerPosNED[2] = static_cast<float>(sim.ned_position.z);
-    m_mappedPerFrameUBO->playerPosNED[3] = static_cast<float>(sim.tas);
+    ubo.playerPosNED[0] = static_cast<float>(sim.ned_position.x);
+    ubo.playerPosNED[1] = static_cast<float>(sim.ned_position.y);
+    ubo.playerPosNED[2] = static_cast<float>(sim.ned_position.z);
+    ubo.playerPosNED[3] = static_cast<float>(sim.tas);
 
-    // Distribute physical needles correctly across dial centers:
-    // Dial 0: Airspeed & Mach (needles 0 and 1)
-    {
-        const auto& c = m_dialCenters[0];
-        m_mappedInstrumentUBO->matrices[0] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[0], 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f
-        );
-        m_mappedInstrumentUBO->matrices[1] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z + 0.001),
-            -panel.needle_angles_rad[1], 0.0f, 0.0f, 1.0f, 0.72f, 0.72f, 1.0f
-        );
+    // Needle instances (see needle.frag: instance 1 is the yellow Mach pointer).
+    // Needle angles come from the second-order needle physics in PhysicalInstruments.
+    struct NeedleSlot { GaugeId gauge; int needle; float scale; };
+    constexpr std::array<NeedleSlot, 13> kNeedles{{
+        {GaugeId::Asi, 0, 0.95f}, {GaugeId::Asi, 1, 0.70f},
+        {GaugeId::Altimeter, 2, 0.95f}, {GaugeId::Altimeter, 3, 0.68f}, {GaugeId::Altimeter, 4, 0.45f},
+        {GaugeId::Vvi, 5, 0.95f}, {GaugeId::Rpm, 10, 0.95f}, {GaugeId::Ftit, 11, 0.95f},
+        {GaugeId::Fuel, 14, 0.95f}, {GaugeId::HydA, 12, 0.95f}, {GaugeId::HydB, 13, 0.95f},
+        {GaugeId::Elec, 15, 0.95f}, {GaugeId::Fan, 9, 0.95f},
+    }};
+    for (std::size_t i = 0; i < kNeedles.size(); ++i) {
+        const auto& n = kNeedles[i];
+        const GaugeLayout& g = gauge(n.gauge);
+        m_mappedInstrumentUBO->matrices[i] = Core::Math::Mat4f::fromTranslationRotationScale(
+            g.x, g.y, PANEL_Z + 0.001f * static_cast<float>(i % 3),
+            // Needle angles are clockwise-positive; a +z rotation is counter-clockwise.
+            -panel.needle_angles_rad[static_cast<std::size_t>(n.needle)], 0.0f, 0.0f, 1.0f,
+            n.scale, n.scale, 1.0f);
     }
-
-    // Dial 1: 3-pointer Altimeter (needles 2, 3, 4)
-    {
-        const auto& c = m_dialCenters[1];
-        m_mappedInstrumentUBO->matrices[2] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[2], 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f
-        );
-        m_mappedInstrumentUBO->matrices[3] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z + 0.001),
-            -panel.needle_angles_rad[3], 0.0f, 0.0f, 1.0f, 0.70f, 0.70f, 1.0f
-        );
-        m_mappedInstrumentUBO->matrices[4] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z + 0.002),
-            -panel.needle_angles_rad[4], 0.0f, 0.0f, 1.0f, 0.45f, 0.45f, 1.0f
-        );
-    }
-
-    // Dial 2: ATTITUDE INDICATOR (Artificial Horizon Ball, no needles here)
-    m_mappedInstrumentUBO->matrices[5] = Core::Math::Mat4f::fromTranslationRotationScale(
-        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f
-    );
-
-    // Dial 3: Vertical Speed Indicator (needle 5)
-    {
-        const auto& c = m_dialCenters[3];
-        m_mappedInstrumentUBO->matrices[6] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[5], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 4: Turn & Slip (needle 6)
-    {
-        const auto& c = m_dialCenters[4];
-        m_mappedInstrumentUBO->matrices[7] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[6], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 5: Compass Heading (needle 18)
-    {
-        const auto& c = m_dialCenters[5];
-        m_mappedInstrumentUBO->matrices[8] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[18], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 6: Tachometer N1 & N2 (needles 9, 10)
-    {
-        const auto& c = m_dialCenters[6];
-        m_mappedInstrumentUBO->matrices[9] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[9], 0.0f, 0.0f, 1.0f, 0.95f, 0.95f, 1.0f
-        );
-        m_mappedInstrumentUBO->matrices[10] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z + 0.001),
-            -panel.needle_angles_rad[10], 0.0f, 0.0f, 1.0f, 0.75f, 0.75f, 1.0f
-        );
-    }
-
-    // Dial 7: EGT (needle 11)
-    {
-        const auto& c = m_dialCenters[7];
-        m_mappedInstrumentUBO->matrices[11] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[11], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 8: Accelerometer / G-Meter (needle 8)
-    {
-        const auto& c = m_dialCenters[8];
-        m_mappedInstrumentUBO->matrices[12] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[8], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 9: AoA (needle 7)
-    {
-        const auto& c = m_dialCenters[9];
-        m_mappedInstrumentUBO->matrices[13] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[7], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 10 & 11: Hydraulic System A and B (needles 12, 13)
-    {
-        const auto& c10 = m_dialCenters[10];
-        m_mappedInstrumentUBO->matrices[14] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c10.x), static_cast<float>(c10.y), static_cast<float>(c10.z),
-            -panel.needle_angles_rad[12], 0.0f, 0.0f, 1.0f
-        );
-        const auto& c11 = m_dialCenters[11];
-        m_mappedInstrumentUBO->matrices[15] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c11.x), static_cast<float>(c11.y), static_cast<float>(c11.z),
-            -panel.needle_angles_rad[13], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 12: Fuel Quantity (needle 14)
-    {
-        const auto& c = m_dialCenters[12];
-        m_mappedInstrumentUBO->matrices[16] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[14], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 13 & 14: Voltmeters (needles 15, 16)
-    {
-        const auto& c13 = m_dialCenters[13];
-        m_mappedInstrumentUBO->matrices[17] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c13.x), static_cast<float>(c13.y), static_cast<float>(c13.z),
-            -panel.needle_angles_rad[15], 0.0f, 0.0f, 1.0f
-        );
-        const auto& c14 = m_dialCenters[14];
-        m_mappedInstrumentUBO->matrices[18] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c14.x), static_cast<float>(c14.y), static_cast<float>(c14.z),
-            -panel.needle_angles_rad[16], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Dial 15: Suction (needle 17)
-    {
-        const auto& c = m_dialCenters[15];
-        m_mappedInstrumentUBO->matrices[19] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[17], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Remaining dials 16-31
-    for (size_t i = 16; i < Systems::Avionics::MAX_COCKPIT_NEEDLES; ++i) {
-        const auto& c = m_dialCenters[i];
-        m_mappedInstrumentUBO->matrices[4 + i] = Core::Math::Mat4f::fromTranslationRotationScale(
-            static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
-            -panel.needle_angles_rad[i], 0.0f, 0.0f, 1.0f
-        );
-    }
-
-    // Inclinometer Slip Ball instance at Dial 4
-    {
-        const auto& c = m_dialCenters[4];
-        float ballX = static_cast<float>(c.x) + panel.slip_ball_offset_norm * 0.016f;
-        float ballY = static_cast<float>(c.y) - 0.018f;
-        float ballZ = static_cast<float>(c.z) + 0.003f;
-        m_mappedInstrumentUBO->matrices[32] = Core::Math::Mat4f::fromTranslationRotationScale(
-            ballX, ballY, ballZ, 0.0f, 0.0f, 0.0f, 1.0f, 0.22f, 0.22f, 0.22f
-        );
-    }
+    const GLsizei needleInstances = static_cast<GLsizei>(kNeedles.size());
 
     // 1. FIRST DRAW PASS: Opaque Cockpit Shell into Reverse-Z buffer (Early-Z occluder)
     glUseProgram(m_cockpitProg);
@@ -755,7 +641,7 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
         m_needleIndexCount,
         GL_UNSIGNED_INT,
         nullptr,
-        static_cast<GLsizei>(Systems::Avionics::MAX_COCKPIT_NEEDLES + 1)
+        needleInstances
     );
 
     // 3. THIRD DRAW PASS: Outside World (Sky Dome, Atmospheric Horizon, Terrain & Runway)
@@ -940,209 +826,102 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
         }
     }
 
-    // 6. SIXTH DRAW PASS: Semi-reflective Optical Gun Sight
+    // 6. HUD combiner glass, then the collimated HUD symbology (additive, masked to the glass).
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
-
-    glUseProgram(m_sightProg);
-    glBindVertexArray(m_sightVAO);
-    glDrawElements(GL_TRIANGLES, m_sightIndexCount, GL_UNSIGNED_INT, nullptr);
-
+    glDisable(GL_CULL_FACE);
+    glUseProgram(m_combinerProg);
+    glBindVertexArray(m_combinerVAO);
+    glDrawElements(GL_TRIANGLES, m_combinerIndexCount, GL_UNSIGNED_INT, nullptr);
+    glEnable(GL_CULL_FACE);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 
-    // 7. SEVENTH & EIGHTH DRAW PASS: 3D Cockpit Placards & 2D Tactical Avionics HUD Overlay
+    // HUD power: symbol brightness follows the DC bus (dark below ~18 V, full above 24 V).
+    const float hudBrightness = std::clamp((panel.sight_filament_voltage - 18.0f) / 6.0f, 0.0f, 1.0f);
+    m_hud.draw(hudFrame, eye, hudBrightness);
+
+    // 7. Panel placards, digital readouts, annunciator lamps (3D) and the key help strip (2D).
     constexpr size_t MAX_TEXT_VERTS = 16384;
     static std::array<TextVertex, MAX_TEXT_VERTS> s_textVerts;
     size_t vCountTotal = 0;
-    size_t vCount3D = 0;
-    size_t vCount2D = 0;
 
-    // --- Part A: 3D Text in Cockpit Space (Mode 0.0) ---
-    // 1. Tactical HUD Text Collimated on the Reflector Sight Glass (Z ~ -0.470)
-    double tasKnots = sim.tas * 1.943844;
-    double machVal  = sim.mach;
-    double altFt    = -sim.ned_position.z * 3.28084;
-    euler = sim.attitude.toEulerAngles();
-    double hdgDeg   = std::fmod(euler.z * Core::Math::RAD2DEG + 360.0, 360.0);
-    double pitchDeg = euler.y * Core::Math::RAD2DEG;
-    double rollDeg  = euler.x * Core::Math::RAD2DEG;
-
-    Core::Math::Vec3 vNED = sim.attitude.rotate(sim.body_velocity);
-    double vviFpm = -vNED.z * 196.85; // m/s to ft/min
-    double gLoad = sim.g_load;
-    double alphaDeg = sim.alpha * Core::Math::RAD2DEG;
-    double betaDeg = sim.beta * Core::Math::RAD2DEG;
-
-    char strBuf[64];
-    Core::Math::Vec3 rightDir{1.0, 0.0, 0.0};
-    Core::Math::Vec3 upGlass{0.0, 0.915, -0.403}; // Unit vector up tilted sight glass
-
-    // Speed on left side of sight reticle
-    std::snprintf(strBuf, sizeof(strBuf), "SPD %3.0f", tasKnots);
-    addText3D(s_textVerts, vCountTotal, {-0.068, 0.188, -0.470}, rightDir, upGlass, 0.0042f, 0.0055f, strBuf, 0.25f, 1.0f, 0.40f, 0.95f);
-
-    // Altitude on right side of sight reticle
-    std::snprintf(strBuf, sizeof(strBuf), "ALT %4.0f", altFt);
-    addText3D(s_textVerts, vCountTotal, {0.022, 0.188, -0.470}, rightDir, upGlass, 0.0042f, 0.0055f, strBuf, 0.25f, 1.0f, 0.40f, 0.95f);
-
-    // Heading top of reticle
-    std::snprintf(strBuf, sizeof(strBuf), "HDG %03.0f", hdgDeg);
-    addText3D(s_textVerts, vCountTotal, {-0.026, 0.245, -0.495}, rightDir, upGlass, 0.0042f, 0.0055f, strBuf, 0.25f, 1.0f, 0.40f, 0.95f);
-
-    // G-load and Ammo bottom of reticle
-    std::snprintf(strBuf, sizeof(strBuf), "G%3.1f  %3dRDS", gLoad, weapons.ammoRemaining);
-    addText3D(s_textVerts, vCountTotal, {-0.048, 0.138, -0.448}, rightDir, upGlass, 0.0042f, 0.0055f, strBuf, 0.25f, 1.0f, 0.40f, 0.95f);
-
-    // Target drone distance
-    double tgtDist = (weapons.drone.pos - sim.ned_position).length();
-    if (!weapons.drone.isDestroyed) {
-        std::snprintf(strBuf, sizeof(strBuf), "TGT %4.0fM", tgtDist);
-        addText3D(s_textVerts, vCountTotal, {-0.032, 0.122, -0.440}, rightDir, upGlass, 0.0040f, 0.0050f, strBuf, 1.0f, 0.35f, 0.20f, 0.95f);
-    } else {
-        addText3D(s_textVerts, vCountTotal, {-0.038, 0.122, -0.440}, rightDir, upGlass, 0.0040f, 0.0050f, "DESTROYED", 1.0f, 0.85f, 0.10f, 0.95f);
-    }
-
-    // Flight mode on sight glass
-    if (hud.autoLevelActive) {
-        addText3D(s_textVerts, vCountTotal, {-0.024, 0.228, -0.487}, rightDir, upGlass, 0.0038f, 0.0048f, "AUTO-LVL", 0.3f, 0.9f, 1.0f, 0.95f);
-    } else if (hud.sasActive) {
-        addText3D(s_textVerts, vCountTotal, {-0.015, 0.228, -0.487}, rightDir, upGlass, 0.0038f, 0.0048f, "SAS", 0.25f, 1.0f, 0.40f, 0.85f);
-    } else {
-        addText3D(s_textVerts, vCountTotal, {-0.015, 0.228, -0.487}, rightDir, upGlass, 0.0038f, 0.0048f, "RAW", 1.0f, 0.65f, 0.15f, 0.85f);
-    }
-
-    // 2. 3D Engraved Nameplates & Numeric Readouts on Physical Cockpit Instruments (4x8 Panel)
-    Core::Math::Vec3 upPanel{0.0, 1.0, 0.0};
-
-    auto formatDial = [&](size_t idx, const char* name, const char* valStr) {
-        if (idx >= m_dialCenters.size()) return;
-        const auto& c = m_dialCenters[idx];
-        float cz = static_cast<float>(c.z) + 0.003f;
-
-        // Label above center: inside the gauge dial face
-        size_t lenName = std::strlen(name);
-        float wName = 0.0038f;
-        float hName = 0.0048f;
-        float xName = static_cast<float>(c.x) - (lenName * wName * 0.5f);
-        float yName = static_cast<float>(c.y) + 0.016f;
-        addText3D(s_textVerts, vCountTotal, {xName, yName, cz}, rightDir, upPanel, wName, hName, name, 0.95f, 0.95f, 0.90f, 0.95f);
-
-        // Numeric value below center
-        size_t lenVal = std::strlen(valStr);
-        float wVal = 0.0042f;
-        float hVal = 0.0055f;
-        float xVal = static_cast<float>(c.x) - (lenVal * wVal * 0.5f);
-        float yVal = static_cast<float>(c.y) - 0.022f;
-        addText3D(s_textVerts, vCountTotal, {xVal, yVal, cz}, rightDir, upPanel, wVal, hVal, valStr, 0.40f, 1.0f, 0.75f, 1.0f);
-    };
-
+    const float labelZ = PANEL_Z + 0.0035f;
     char valBuf[32];
-    // Row 0
-    std::snprintf(valBuf, sizeof(valBuf), "%3.0fKTS", tasKnots); formatDial(0, "AIRSPEED", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "M%4.2f", machVal);   formatDial(1, "MACH NO", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%5.0fFT", altFt);    formatDial(2, "ALTIMETER", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "P%+02.0f R%+02.0f", pitchDeg, rollDeg); formatDial(3, "HORIZON", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%+4.0fFPM", vviFpm); formatDial(4, "VERT SPD", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%+3.1fDEG", betaDeg);formatDial(5, "TURN/SLIP", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%03.0fDEG", hdgDeg); formatDial(6, "HEADING", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%3.1f G", gLoad);    formatDial(7, "G-METER", valBuf);
-
-    // Row 1
-    std::snprintf(valBuf, sizeof(valBuf), "%2.0f%%", hud.n1Pct); formatDial(8, "RPM N1", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%2.0f%%", hud.n2Pct); formatDial(9, "RPM N2", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%3.0f*C", hud.egtC);  formatDial(10, "EGT TEMP", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%4.0fPSI", hud.hydAPsi); formatDial(11, "HYD A", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%4.0fPSI", hud.hydBPsi); formatDial(12, "HYD B", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%4.0fKG", hud.fuelKg);   formatDial(13, "FUEL QTY", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "%4.1fV", hud.dcVolts);   formatDial(14, "DC VOLTS", valBuf);
-    std::snprintf(valBuf, sizeof(valBuf), "115V");                  formatDial(15, "AC VOLTS", valBuf);
-
-    // Row 2
-    formatDial(16, "SUCTION", "4.8IN");
-    formatDial(17, "CABIN ALT", "8000FT");
-    formatDial(18, "OIL PRESS", "55PSI");
-    formatDial(19, "OIL TEMP", "82*C");
-    formatDial(20, "OXYGEN", "100%");
-    formatDial(21, "BRAKES", "2800P");
-    formatDial(22, "CANOPY", "LOCKED");
-    formatDial(23, "GEAR", "UP");
-
-    // Row 3
-    std::snprintf(valBuf, sizeof(valBuf), "%3dRDS", weapons.ammoRemaining); formatDial(24, "GUN AMMO", valBuf);
-    formatDial(25, "FLCS", hud.sasActive ? "SAS ON" : "RAW");
-    std::snprintf(valBuf, sizeof(valBuf), "%+3.1f*", hud.pitchTrim * Core::Math::RAD2DEG); formatDial(26, "TRIM", valBuf);
-    formatDial(27, "LEVEL", hud.autoLevelActive ? "ACTIVE" : "READY");
-    std::snprintf(valBuf, sizeof(valBuf), "%5.0fFT", altFt); formatDial(28, "RDR ALT", valBuf);
-    formatDial(29, "IFF", "7700");
-    formatDial(30, "COMM", "121.5");
-    formatDial(31, "CAUTION", panel.master_caution_lamp ? "WARN" : "NORM");
-
-    // Placard banner on coaming brow above primary dials:
-    const char* browPlacards[8] = {
-        "AIRSPEED", "MACH", "ALTIMETER", "HORIZON", "VERT SPD", "TURN/SLIP", "HEADING", "G-LOAD"
+    auto gaugeText = [&](GaugeId id, const char* value) {
+        const GaugeLayout& g = gauge(id);
+        addLabel3D(s_textVerts, vCountTotal, g.x, g.y + 0.0135f, labelZ, 0.0036f, g.label, 0.92f, 0.92f, 0.88f, 0.95f);
+        if (value) {
+            addLabel3D(s_textVerts, vCountTotal, g.x, g.y - 0.0150f, labelZ, 0.0040f, value, 0.45f, 1.0f, 0.70f, 1.0f);
+        }
     };
-    for (size_t col = 0; col < 8; ++col) {
-        const auto& c = m_dialCenters[col];
-        const char* pText = browPlacards[col];
-        size_t pLen = std::strlen(pText);
-        float pW = 0.0036f;
-        float pH = 0.0048f;
-        float pX = static_cast<float>(c.x) - (pLen * pW * 0.5f);
-        float pY = 0.038f;
-        float pZ = -0.555f;
-        addText3D(s_textVerts, vCountTotal, {pX, pY, pZ}, rightDir, upPanel, pW, pH, pText, 0.85f, 0.90f, 0.95f, 0.90f);
+    const auto& ro = hudFrame.readouts;
+    std::snprintf(valBuf, sizeof(valBuf), "%3.0f", static_cast<double>(hud.egtC));      gaugeText(GaugeId::Ftit, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%3.0f%%", static_cast<double>(hud.n2Pct));   gaugeText(GaugeId::Rpm, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%3.0f", ro.casKt);                            gaugeText(GaugeId::Asi, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%5.0f", ro.baroAltFt);                        gaugeText(GaugeId::Altimeter, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%+5.0f", ro.vviFpm);                          gaugeText(GaugeId::Vvi, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%4.0fLB", static_cast<double>(hud.fuelKg) * 2.20462); gaugeText(GaugeId::Fuel, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%4.1f", static_cast<double>(hud.dcVolts));   gaugeText(GaugeId::Elec, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%3.0f%%", static_cast<double>(hud.n1Pct));   gaugeText(GaugeId::Fan, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%4.0f", static_cast<double>(hud.hydAPsi));   gaugeText(GaugeId::HydA, valBuf);
+    std::snprintf(valBuf, sizeof(valBuf), "%4.0f", static_cast<double>(hud.hydBPsi));   gaugeText(GaugeId::HydB, valBuf);
+
+    // Annunciator lamp: lit = bright lens with dark legend, unlit = dim lens with faint legend.
+    const float lampZ = PANEL_Z + 0.0030f;
+    auto lamp = [&](float x0, float y0, float x1, float y1, std::string_view line1, std::string_view line2,
+                    bool lit, float lr, float lg, float lb) {
+        if (lit) {
+            addBox3D(s_textVerts, vCountTotal, x0, y0, x1, y1, lampZ, lr, lg, lb, 1.0f);
+        } else {
+            addBox3D(s_textVerts, vCountTotal, x0, y0, x1, y1, lampZ, lr * 0.12f, lg * 0.12f, lb * 0.12f + 0.02f, 1.0f);
+        }
+        const float tr = lit ? 0.10f : lr * 0.38f, tg = lit ? 0.07f : lg * 0.38f, tb = lit ? 0.03f : lb * 0.38f;
+        const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+        const float cap = 0.0052f;
+        if (line2.empty()) {
+            addLabel3D(s_textVerts, vCountTotal, cx, cy, lampZ + 0.0005f, cap, line1, tr, tg, tb, 1.0f);
+        } else {
+            addLabel3D(s_textVerts, vCountTotal, cx, cy + 0.0048f, lampZ + 0.0005f, cap, line1, tr, tg, tb, 1.0f);
+            addLabel3D(s_textVerts, vCountTotal, cx, cy - 0.0048f, lampZ + 0.0005f, cap, line2, tr, tg, tb, 1.0f);
+        }
+    };
+    constexpr float AMBER_R = 1.0f, AMBER_G = 0.66f, AMBER_B = 0.08f;
+    constexpr float RED_R = 1.0f, RED_G = 0.10f, RED_B = 0.06f;
+    for (std::size_t i = 0; i < Avionics::CAUTION_COUNT; ++i) {
+        const auto c = static_cast<Avionics::Caution>(i);
+        const int col = static_cast<int>(i) % CAUTION_COLS;
+        const int row = static_cast<int>(i) / CAUTION_COLS;
+        const float x0 = CAUTION_X0 + static_cast<float>(col) * (CAUTION_W + CAUTION_GAP);
+        const float y1 = CAUTION_Y1 - static_cast<float>(row) * (CAUTION_H + CAUTION_GAP);
+        lamp(x0, y1 - CAUTION_H, x0 + CAUTION_W, y1, Avionics::cautionLabel(c), {}, cautions.caution(c),
+             AMBER_R, AMBER_G, AMBER_B);
+    }
+    lamp(-0.475f, ROW_TOP_Y - 0.018f, -0.405f, ROW_TOP_Y + 0.018f, "MASTER", "CAUTION",
+         cautions.masterCaution(), AMBER_R, AMBER_G, AMBER_B);
+    // WARN plus the individual warning lights stacked above it (the side console hides y < -0.06).
+    lamp(0.405f, ROW_TOP_Y - 0.018f, 0.475f, ROW_TOP_Y + 0.018f, "WARN", {}, cautions.anyWarning(),
+         RED_R, RED_G, RED_B);
+    for (std::size_t i = 0; i < Avionics::WARNING_COUNT; ++i) {
+        const auto w = static_cast<Avionics::Warning>(i);
+        const float y0 = ROW_TOP_Y + 0.020f + static_cast<float>(i) * 0.019f;
+        lamp(0.405f, y0, 0.475f, y0 + 0.016f, Avionics::warningLabel(w), {}, cautions.warning(w),
+             RED_R, RED_G, RED_B);
     }
 
-    vCount3D = vCountTotal;
+    const size_t vCount3D = vCountTotal;
 
-    // --- Part B: 2D Screen Space Overlay Pass (Mode 1.0) ---
-    if (hud.showHud) {
-        // Semi-transparent background box across top
-        addBox2D(s_textVerts, vCountTotal, -1.0f, 0.770f, 1.0f, 1.0f, 0.04f, 0.06f, 0.08f, 0.88f);
-        // Neon boundary separator line
-        addBox2D(s_textVerts, vCountTotal, -1.0f, 0.766f, 1.0f, 0.770f, 0.20f, 0.85f, 0.60f, 0.90f);
-
-        float charH_ndc = 0.038f;
-        float charW_ndc = charH_ndc * (32.0f / 36.0f) / aspect;
-
-        // Line 1: Primary Flight Data (Emerald Green)
-        char line1[128];
-        std::snprintf(line1, sizeof(line1),
-            "TAS: %3.0f KTS | MACH: %4.2f | ALT: %5.0f FT | HDG: %03.0f* | VVI: %+4.0f FPM | G: %+3.1f | AOA: %+3.1f*",
-            tasKnots, machVal, altFt, hdgDeg, vviFpm, gLoad, alphaDeg
-        );
-        addText2D(s_textVerts, vCountTotal, -0.96f, 0.942f, charW_ndc, charH_ndc, line1, 0.35f, 1.0f, 0.45f, 1.0f);
-
-        // Line 2: Engine & Subsystems (Amber)
-        char line2[128];
-        std::snprintf(line2, sizeof(line2),
-            "THR: %3.0f%% | N1: %2.0f%% | N2: %2.0f%% | EGT: %3.0f*C | FUEL: %4.0f KG | HYD: %4.0f PSI | AMMO: %3d RDS",
-            hud.throttlePct, hud.n1Pct, hud.n2Pct, hud.egtC, hud.fuelKg, hud.hydAPsi, weapons.ammoRemaining
-        );
-        addText2D(s_textVerts, vCountTotal, -0.96f, 0.890f, charW_ndc, charH_ndc, line2, 1.0f, 0.82f, 0.25f, 1.0f);
-
-        // Line 3: Flight Control System & Tactical Target Status (Cyan)
-        char line3[128];
-        std::snprintf(line3, sizeof(line3),
-            "FLCS: [%s] | LEVEL: [%s] | TRIM: %+3.1f* | TGT: %4.0fM [%s]",
-            hud.sasActive ? "SAS ACTIVE (1.0G HOLD)" : "RAW MANUAL (6-DOF)",
-            hud.autoLevelActive ? "RECOVERING" : "READY [Z/RMB]",
-            hud.pitchTrim * Core::Math::RAD2DEG,
-            tgtDist,
-            weapons.drone.isDestroyed ? "DESTROYED" : "LOCKED"
-        );
-        addText2D(s_textVerts, vCountTotal, -0.96f, 0.838f, charW_ndc, charH_ndc, line3, 0.35f, 0.90f, 1.0f, 1.0f);
-
-        // Line 4: Controls Quick-Reference Guide (Subtle Silver)
-        const char* line4 = "[MOUSE]: STEER | [UP/DN / WHEEL]: THROTTLE | [Z/RMB]: AUTO-LEVEL | [F]: SAS TOGGLE | [SPACE/LMB]: FIRE | [H]: HIDE HUD";
-        addText2D(s_textVerts, vCountTotal, -0.96f, 0.788f, charW_ndc * 0.88f, charH_ndc * 0.88f, line4, 0.75f, 0.82f, 0.90f, 0.85f);
+    if (hud.showHelp) {
+        const float capH = 0.022f;
+        addBox2D(s_textVerts, vCountTotal, -1.0f, 0.955f, 1.0f, 1.0f, 0.02f, 0.03f, 0.04f, 0.70f);
+        addText2D(s_textVerts, vCountTotal, -0.985f, 0.967f, capH, aspect,
+                  "MOUSE STEER | TAB FREE-LOOK (MMB HOLD) | V CENTRE VIEW | WHEEL/ARROWS THROTTLE | "
+                  "SPACE/LMB FIRE | F SAS | Z/RMB AUTO-LVL | M RESET CAUTION | H HIDE HELP",
+                  0.80f, 0.86f, 0.92f, 0.90f);
     }
+    const size_t vCount2D = vCountTotal - vCount3D;
 
-    vCount2D = vCountTotal - vCount3D;
-
-    // Stream vertex buffer to GPU and render
     if (vCountTotal > 0) {
         glNamedBufferSubData(
             m_textVBO, 0,
@@ -1158,15 +937,12 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDisable(GL_CULL_FACE);
 
-        // Draw 3D Text Pass
         if (vCount3D > 0) {
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_GREATER);
             glDepthMask(GL_FALSE);
             glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vCount3D));
         }
-
-        // Draw 2D Overlay Pass
         if (vCount2D > 0) {
             glDisable(GL_DEPTH_TEST);
             glDrawArrays(GL_TRIANGLES, static_cast<GLsizei>(vCount3D), static_cast<GLsizei>(vCount2D));

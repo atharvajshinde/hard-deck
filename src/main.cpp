@@ -7,6 +7,9 @@
 #include "audio/SimAudio.hpp"
 #include "render/GLContext.hpp"
 #include "render/CockpitMeshRenderer.hpp"
+#include "render/HeadLook.hpp"
+#include "avionics/CautionPanel.hpp"
+#include "avionics/HudSymbology.hpp"
 #include "render/ShaderLibrary.hpp"
 
 #include <pthread.h>
@@ -129,7 +132,9 @@ void printUsage() {
         "  --width=PX --height=PX                  Window size (default 1920x1080)\n"
         "  --pin-cores                             Pin the sim thread to core 0\n"
         "  --shader-dir=DIR                        Load GLSL from DIR instead of embedded copies\n"
+        "  --view-yaw=DEG --view-pitch=DEG         Initial free-look head angles\n"
         "  --screenshot=FILE.tga --exit-after=N    Capture frame N and quit\n"
+        "  --exit-at-time=S                        ...or the first frame at sim time >= S seconds\n"
         "  --headless --duration=S [--log=F.csv]   Deterministic run without window/audio\n"
         "  --record=F.hdrec                        Record per-tick pilot input\n"
         "  --replay=F.hdrec                        Replay a recording (initial conditions from file)\n"
@@ -184,6 +189,7 @@ int main(int argc, char* argv[]) {
     Sim::SimConfig cfg{};
     std::string screenshotPath{};
     int exitAfterFrames = -1;
+    double exitAtSimTime = -1.0;
     Sim::InputScript script = Sim::InputScript::None;
     bool headless = false;
     double headlessDuration = 60.0;
@@ -192,6 +198,7 @@ int main(int argc, char* argv[]) {
     std::string replayPath{};
     int windowWidth = 1920;
     int windowHeight = 1080;
+    Render::HeadLook look{};
 
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
@@ -212,6 +219,8 @@ int main(int argc, char* argv[]) {
                 screenshotPath = std::string(arg.substr(13));
             } else if (arg.rfind("--exit-after=", 0) == 0) {
                 exitAfterFrames = std::stoi(std::string(arg.substr(13)));
+            } else if (arg.rfind("--exit-at-time=", 0) == 0) {
+                exitAtSimTime = std::stod(std::string(arg.substr(15)));
             } else if (arg == "--fire-test") {
                 script = Sim::InputScript::Fire;
             } else if (arg == "--climb-test") {
@@ -242,6 +251,12 @@ int main(int argc, char* argv[]) {
                 windowWidth = std::max(320, std::stoi(std::string(arg.substr(8))));
             } else if (arg.rfind("--height=", 0) == 0) {
                 windowHeight = std::max(240, std::stoi(std::string(arg.substr(9))));
+            } else if (arg.rfind("--view-yaw=", 0) == 0) {
+                look.yaw = std::clamp(std::stod(std::string(arg.substr(11))) * Core::Math::DEG2RAD,
+                                      -Render::HeadLook::YAW_LIMIT, Render::HeadLook::YAW_LIMIT);
+            } else if (arg.rfind("--view-pitch=", 0) == 0) {
+                look.pitch = std::clamp(std::stod(std::string(arg.substr(13))) * Core::Math::DEG2RAD,
+                                        Render::HeadLook::PITCH_MIN, Render::HeadLook::PITCH_MAX);
             } else if (arg == "--pin-cores") {
                 g_pinCores = true;
             } else if (arg.rfind("--shader-dir=", 0) == 0) {
@@ -310,8 +325,12 @@ int main(int argc, char* argv[]) {
     simThread->start(g_pinCores);
 
     Core::StateInterpolator<Core::Math::SimulationState> stateInterpolator{};
-    Core::Math::Vec3 pilotHeadOffset{0.0, 0.0, 0.0};
-    bool showHudOverlay = true;
+    bool showHelp = true;
+    bool middleLookHeld = false;
+    // HUD symbol list and caution logic run on the render thread from sim snapshots (display only).
+    const Avionics::HudSymbology hudSymbology{};
+    auto hudFrame = std::make_unique<Avionics::HudFrame>();
+    Avionics::CautionPanel cautions{};
     int frameCount = 0;
     bool running = true;
 
@@ -333,10 +352,15 @@ int main(int argc, char* argv[]) {
                 if (event.key.repeat == 0) {
                     switch (event.key.key) {
                         case SDLK_ESCAPE: running = false; break;
-                        case SDLK_TAB: pilot.mouseFlightMode = !pilot.mouseFlightMode; break;
+                        case SDLK_TAB:
+                            pilot.mouseFlightMode = !pilot.mouseFlightMode;
+                            if (pilot.mouseFlightMode) look.recentre();
+                            break;
+                        case SDLK_V: look.recentre(); break;
+                        case SDLK_M: cautions.resetMasterCaution(); break;
                         case SDLK_F: pilot.sasActive = !pilot.sasActive; break;
                         case SDLK_Z: pilot.autoLevelActive = true; pilot.centreStick(); break;
-                        case SDLK_H: showHudOverlay = !showHudOverlay; break;
+                        case SDLK_H: showHelp = !showHelp; break;
                         case SDLK_W: pilot.keyW = true; break;
                         case SDLK_S: pilot.keyS = true; break;
                         case SDLK_A: pilot.keyA = true; break;
@@ -375,28 +399,33 @@ int main(int argc, char* argv[]) {
                 } else if (event.button.button == SDL_BUTTON_RIGHT) {
                     pilot.autoLevelActive = true;
                     pilot.centreStick();
+                } else if (event.button.button == SDL_BUTTON_MIDDLE) {
+                    middleLookHeld = true;
                 }
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 if (event.button.button == SDL_BUTTON_LEFT) {
                     pilot.mouseLeftDown = false;
+                } else if (event.button.button == SDL_BUTTON_MIDDLE) {
+                    middleLookHeld = false;
+                    if (pilot.mouseFlightMode) look.recentre();
                 }
             } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
                 pilot.throttle = std::clamp(pilot.throttle + static_cast<double>(event.wheel.y) * 0.05, 0.0, 1.0);
             } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
-                if (pilot.mouseFlightMode) {
+                if (!pilot.mouseFlightMode || middleLookHeld) {
+                    look.applyMouse(event.motion.xrel, event.motion.yrel);
+                } else {
                     if (std::abs(event.motion.xrel) > 2 || std::abs(event.motion.yrel) > 2) {
                         pilot.autoLevelActive = false;
                     }
                     pilot.stickPitchTarget = std::clamp(pilot.stickPitchTarget - event.motion.yrel * 0.0016, -0.42, 0.42);
                     pilot.stickRollTarget  = std::clamp(pilot.stickRollTarget  + event.motion.xrel * 0.0018, -0.38, 0.38);
-                } else {
-                    pilotHeadOffset.x = std::clamp(pilotHeadOffset.x + event.motion.xrel * 0.0004, -0.09, 0.09);
-                    pilotHeadOffset.y = std::clamp(pilotHeadOffset.y - event.motion.yrel * 0.0004, -0.06, 0.06);
                 }
             }
         }
 
         pilot.update(frameDt);
+        look.update(frameDt);
         simThread->submitInput(pilot.frame());
 
         // Interpolate between the two newest ticks, one tick in the past (deterministic sim time).
@@ -430,7 +459,7 @@ int main(int argc, char* argv[]) {
         Render::FlightHudTelemetry hudTelem{};
         hudTelem.sasActive = used.has(Sim::Buttons::SasOn);
         hudTelem.autoLevelActive = used.has(Sim::Buttons::AutoLevel);
-        hudTelem.showHud = showHudOverlay;
+        hudTelem.showHelp = showHelp;
         hudTelem.throttlePct = static_cast<float>(used.throttle * 100.0);
         hudTelem.stickPitch = static_cast<float>(tm.elev_rad);
         hudTelem.stickRoll = static_cast<float>(tm.ail_rad);
@@ -444,10 +473,33 @@ int main(int argc, char* argv[]) {
         hudTelem.hydBPsi = static_cast<float>(tm.hyd_b_psi);
         hudTelem.dcVolts = static_cast<float>(tm.dc_volts);
 
-        renderer.renderCockpitAndInstruments(renderSim, panelSnapshot, weaponsSnap, pilotHeadOffset, aspect, hudTelem);
+        Avionics::HudInputs hudIn{};
+        hudIn.state = renderSim;
+        hudIn.qnhPa = cfg.qnh_pa;
+        hudIn.roundsRemaining = weaponsSnap.ammoRemaining;
+        hudIn.sasOn = hudTelem.sasActive;
+        hudIn.autoLevel = hudTelem.autoLevelActive;
+        hudIn.targetValid = !weaponsSnap.drone.isDestroyed;
+        hudIn.targetNED = weaponsSnap.drone.pos;
+        hudSymbology.build(hudIn, *hudFrame);
+
+        Avionics::CautionInputs cautionIn{};
+        cautionIn.n2Pct = tm.n2_pct;
+        cautionIn.egtC = tm.egt_c;
+        cautionIn.fuelKg = tm.fuel_kg;
+        cautionIn.hydAPsi = tm.hyd_a_psi;
+        cautionIn.hydBPsi = tm.hyd_b_psi;
+        cautionIn.dcVolts = tm.dc_volts;
+        cautionIn.alphaRad = renderSim.alpha;
+        cautionIn.sasOn = hudTelem.sasActive;
+        cautions.update(cautionIn);
+
+        renderer.renderCockpitAndInstruments(renderSim, panelSnapshot, weaponsSnap, look, aspect, hudTelem,
+                                             *hudFrame, cautions);
 
         frameCount++;
-        if (exitAfterFrames > 0 && frameCount >= exitAfterFrames) {
+        const bool exitByTime = exitAtSimTime >= 0.0 && renderSim.sim_time >= exitAtSimTime;
+        if ((exitAfterFrames > 0 && frameCount >= exitAfterFrames) || exitByTime) {
             if (!screenshotPath.empty()) {
                 saveScreenshotTGA(screenshotPath.c_str(), glCtx.getWidth(), glCtx.getHeight());
             }

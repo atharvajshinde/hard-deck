@@ -14,6 +14,10 @@ layout(std140, binding = 0) uniform PerFrameData {
     vec4 uSunDirNED;
     vec4 uDroneParams;
     vec4 uPlayerPosNED; // x=North, y=East, z=Down, w=tas
+    vec4 uCamRight;
+    vec4 uCamUp;
+    vec4 uCamFwd;
+    vec4 uStandby;
 };
 
 out vec4 FragColor;

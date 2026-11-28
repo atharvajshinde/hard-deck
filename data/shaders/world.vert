@@ -12,6 +12,10 @@ layout(std140, binding = 0) uniform PerFrameData {
     vec4 uSunDirNED;
     vec4 uDroneParams;
     vec4 uPlayerPosNED;
+    vec4 uCamRight;   // camera basis in cockpit space (free-look)
+    vec4 uCamUp;
+    vec4 uCamFwd;     // w = tan(fovY / 2)
+    vec4 uStandby;
 };
 
 out vec3 vRayNED;
@@ -23,12 +27,11 @@ void main() {
     // Reverse-Z: far plane is at 0.00001
     gl_Position = vec4(ndc, 0.00001, 1.0);
 
-    // Direct camera ray in camera space (right = +X, up = +Y, forward = -Z)
-    // fovY = 55 deg -> tanHalfFov = tan(27.5 deg) = 0.520567
-    float tanHalfFov = 0.520567;
-    float aspect = max(uCameraPos.w, 1.0);
-
-    vec3 rayCam = normalize(vec3(ndc.x * (tanHalfFov * aspect), ndc.y * tanHalfFov - 0.04, -1.0));
+    // Camera ray in cockpit space (right = +X, up = +Y, forward = -Z), following free-look.
+    float tanHalfFov = uCamFwd.w;
+    float aspect = max(uCameraPos.w, 0.1);
+    vec3 rayCam = normalize(uCamFwd.xyz + uCamRight.xyz * (ndc.x * tanHalfFov * aspect)
+                                        + uCamUp.xyz * (ndc.y * tanHalfFov));
 
     // Convert from Camera/Cockpit space to Aircraft Body axes:
     // Cockpit: +X=right, +Y=up, -Z=forward
