@@ -50,9 +50,25 @@ add_library(harddeck_sim STATIC
     src/systems/EngineThermodynamics.cpp
     src/systems/ElectricalHydraulicNetwork.cpp
     src/combat/WeaponsSystem.cpp
+    src/fdm/AeroData.cpp
+    src/fdm/AeroModel.cpp
+    src/fdm/Trim.cpp
 )
 target_include_directories(harddeck_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(harddeck_sim PUBLIC harddeck_options Threads::Threads)
+
+# nlohmann_json: aero/aircraft data loading (M2a). System package first, else fetch.
+include(FetchContent)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    FIND_PACKAGE_ARGS 3.11
+)
+FetchContent_MakeAvailable(nlohmann_json)
+target_link_libraries(harddeck_sim PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(harddeck_sim PUBLIC HARDDECK_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+add_executable(harddeck_trim tools/trim/main.cpp)
+target_link_libraries(harddeck_trim PRIVATE harddeck_sim)
 
 # ---------------------------------------------------------------------------
 # Shaders: data/shaders/* are embedded into a generated translation unit.

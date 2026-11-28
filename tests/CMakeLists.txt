@@ -13,6 +13,9 @@ add_executable(harddeck_tests
     test_math.cpp
     test_concurrency.cpp
     test_instruments.cpp
+    test_table.cpp
+    test_aero_model.cpp
+    test_trim.cpp
 )
 target_link_libraries(harddeck_tests PRIVATE harddeck_sim Catch2::Catch2WithMain)
 
