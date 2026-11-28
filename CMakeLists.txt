@@ -49,7 +49,8 @@ add_library(harddeck_sim STATIC
     src/systems/PhysicalInstruments.cpp
     src/systems/EngineThermodynamics.cpp
     src/systems/ElectricalHydraulicNetwork.cpp
-    src/combat/WeaponsSystem.cpp
+    src/weapons/GunBallistics.cpp
+    src/weapons/WeaponsSystem.cpp
     src/sim/Aircraft.cpp
     src/sim/SimWorld.cpp
     src/sim/SimThread.cpp

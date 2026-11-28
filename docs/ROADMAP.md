@@ -116,6 +116,7 @@ launcher/     Qt6 front end (extended)
 
 ### M4. Weapons and sensors
 - **Gun:** M61A1‑class, 6000 rpm, 511 rounds. Rounds spawn per tick with a sub‑tick time offset. Projectile drag uses a Mach‑dependent Cd table. Muzzle offset at the left wing root. Hits use swept segment‑vs‑hitbox collision.
+  - **Status (branch `m4a/gun`):** done: moved to `src/weapons/`, 6000 rpm / 511 rounds, left wing root muzzle, sub-tick spawn, Mach-dependent Cd, swept segment-vs-box hits, HUD lead reticle from the lead solver.
 - **IR missile (AIM‑9‑class):** seeker FOV and gimbal limit, lock tone in audio, uncaging. Proportional navigation (N≈4). Rocket motor thrust/time curve, drag, and a g limit that varies with speed and altitude. Proximity fuze, and a fragment kill probability against hitboxes.
 - **Countermeasures:** flares that the seeker can be decoyed by, and chaff (used later for radar missiles).
 - **Radar:** simplified. Detection range scales with target RCS and aspect, and there is ground clutter in look‑down. Modes: RWS and STT lock, plus ACM modes (boresight, vertical scan).

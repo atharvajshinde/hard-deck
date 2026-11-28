@@ -1,5 +1,5 @@
 #include "avionics/HudSymbology.hpp"
-#include "combat/WeaponsSystem.hpp"
+#include "weapons/GunBallistics.hpp"
 #include "systems/AirData.hpp"
 #include <algorithm>
 #include <cmath>
@@ -259,7 +259,7 @@ double HudSymbology::baroAltitude(double staticPa, double qnhPa) noexcept {
 
 std::size_t HudSymbology::predictFunnel(const M::SimulationState& s, double wingspanM,
                                         std::array<HudFunnelPoint, HUD_FUNNEL_POINTS>& out) noexcept {
-    using namespace Combat::Gun;
+    using namespace Weapons::Gun;
     const M::Vec3 gravity{0.0, 0.0, G_ACCEL};
     const M::Vec3 ownVelW = s.attitude.rotate(s.body_velocity);
     const M::Vec3 ownAccW = s.attitude.rotate(s.accelerations) + gravity; // specific force + g
@@ -271,10 +271,11 @@ std::size_t HudSymbology::predictFunnel(const M::SimulationState& s, double wing
     double t = 0.0;
     constexpr double FIRST_TOF = 0.10, TOF_STEP = 0.10;
     for (int step = 1; n < out.size() && step < 400; ++step) {
-        // Same semi-implicit Euler step as WeaponsSystem::step.
-        const M::Vec3 drag = vel * (-DRAG_COEFF_PER_M * vel.length());
-        vel += (drag + gravity) * FUNNEL_DT;
-        pos += vel * FUNNEL_DT;
+        // Same integrator and Mach-dependent drag as WeaponsSystem (Gun::step); pos is
+        // relative to the muzzle, so add the ownship altitude for the density lookup.
+        M::Vec3 abs = pos + s.ned_position;
+        Weapons::Gun::step(abs, vel, FUNNEL_DT);
+        pos = abs - s.ned_position;
         t = step * FUNNEL_DT;
 
         const double nextTof = FIRST_TOF + TOF_STEP * static_cast<double>(n);
@@ -320,7 +321,7 @@ void HudSymbology::build(const HudInputs& in, HudFrame& out) const noexcept {
 
     // Gun cross on the gun line.
     {
-        const float gv = static_cast<float>(-Combat::Gun::BORE_DEPRESSION);
+        const float gv = static_cast<float>(-Weapons::Gun::BORE_DEPRESSION);
         b.line(-0.010f, gv, -0.003f, gv);
         b.line(0.003f, gv, 0.010f, gv);
         b.line(0.0f, gv + 0.003f, 0.0f, gv + 0.010f);
@@ -357,8 +358,17 @@ void HudSymbology::build(const HudInputs& in, HudFrame& out) const noexcept {
     out.funnelCount = predictFunnel(s, in.funnelWingspanM, out.funnel);
     buildFunnel(b, out);
 
-    // Target designator box and range.
+    // Target designator box and range, plus the gun lead reticle (time of flight, drag, drop).
     if (in.targetValid) {
+        const Weapons::Gun::LeadSolution lead =
+            Weapons::Gun::solveLead(s, in.targetNED, in.targetVelNED);
+        HudPoint lp{};
+        out.leadValid = lead.valid && project(lead.aimBody, lp);
+        if (out.leadValid) {
+            out.leadPoint = lp;
+            out.leadTofS = lead.tofS;
+            if (inField(lp, 0.0f)) b.circle(lp, 0.007f, 16);
+        }
         const M::Vec3 relW = in.targetNED - s.ned_position;
         r.targetRangeM = relW.length();
         HudPoint tp{};

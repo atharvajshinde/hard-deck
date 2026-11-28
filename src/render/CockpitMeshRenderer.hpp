@@ -6,7 +6,7 @@
 #include "render/HudRenderer.hpp"
 #include "avionics/CautionPanel.hpp"
 #include "avionics/HudSymbology.hpp"
-#include "combat/WeaponsSystem.hpp"
+#include "weapons/WeaponsSystem.hpp"
 #include <epoxy/gl.h>
 #include <array>
 #include <string_view>
@@ -94,7 +94,7 @@ public:
     void renderCockpitAndInstruments(
         const Core::Math::SimulationState& sim,
         const Systems::Avionics::CockpitPanelSnapshot& panel,
-        const Combat::WeaponsRenderSnapshot& weapons,
+        const Weapons::WeaponsRenderSnapshot& weapons,
         const HeadLook& look,
         float aspect,
         const FlightHudTelemetry& hud,

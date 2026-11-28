@@ -1,13 +1,12 @@
-#include "combat/WeaponsSystem.hpp"
+#include "weapons/WeaponsSystem.hpp"
 #include <cmath>
 #include <algorithm>
 
-namespace Combat {
+namespace Weapons {
 
 namespace {
 constexpr double G_ACCEL = Gun::G_ACCEL;
-constexpr double DRAG_COEFF_BALLISTIC = Gun::DRAG_COEFF_PER_M;
-constexpr float DRONE_COLLISION_RADIUS = 4.8f;
+constexpr double ROUND_MIN_SPEED = 250.0; // subsonic tumble: retire the round
 } // namespace
 
 WeaponsSystem::WeaponsSystem() noexcept {
@@ -22,7 +21,7 @@ void WeaponsSystem::reset(const Core::Math::Vec3& playerPos, double playerSpeed)
         p.active = false;
     }
 
-    m_ammoCount = 450;
+    m_ammoCount = Gun::MAGAZINE_ROUNDS;
     m_fireTimer = 0.0;
     m_recoilForceN = 0.0f;
     m_isFiring = false;
@@ -37,33 +36,28 @@ void WeaponsSystem::reset(const Core::Math::Vec3& playerPos, double playerSpeed)
     m_drone.isDestroyed = false;
 }
 
-void WeaponsSystem::spawnTracer(const Core::Math::SimulationState& playerSim) noexcept {
-    // Find free slot in pre-allocated tracer pool (Zero Heap Allocations)
+void WeaponsSystem::spawnTracer(const Core::Math::SimulationState& playerSim, double age) noexcept {
+    // Find free slot in pre-allocated tracer pool (no heap allocation)
     for (auto& round : m_tracers) {
-        if (!round.active) {
-            // Twin wing-root 20mm cannons with 350m boresight convergence
-            double lateral = (m_ammoCount % 2 == 0) ? 0.65 : -0.65;
-            Core::Math::Vec3 muzzleBody{3.5, lateral, -0.05};
-            round.pos = playerSim.ned_position + playerSim.attitude.rotate(muzzleBody);
-
-            constexpr double CONVERGENCE_DIST = 350.0;
-            double vLateral = -lateral * (Gun::MUZZLE_VELOCITY_MS / CONVERGENCE_DIST);
-            // Converge along 40 mil depressed boresight line at 350m convergence distance
-            double vVertical = Gun::BORE_DEPRESSION * Gun::MUZZLE_VELOCITY_MS;
-
-            float dispY = nextRandomFloat() * 0.8f;
-            float dispZ = nextRandomFloat() * 0.8f;
-            Core::Math::Vec3 vMuzzleBody{
-                Gun::MUZZLE_VELOCITY_MS,
-                vLateral + static_cast<double>(dispY),
-                vVertical + static_cast<double>(dispZ)
-            };
-
-            round.vel = playerSim.attitude.rotate(playerSim.body_velocity + vMuzzleBody);
-            round.lifetime = 0.0f;
-            round.active = true;
-            break;
-        }
+        if (round.active) continue;
+        const Core::Math::Vec3 muzzleBody{Gun::MUZZLE_X, Gun::MUZZLE_Y, Gun::MUZZLE_Z};
+        // Toe-in so the left-root gun converges on the boresight line at the harmonisation range.
+        const double vLateral = -Gun::MUZZLE_Y * (Gun::MUZZLE_VELOCITY_MS / Gun::CONVERGENCE_M);
+        const double vVertical = Gun::BORE_DEPRESSION * Gun::MUZZLE_VELOCITY_MS;
+        const float dispY = nextRandomFloat() * 0.8f; // ~0.8 mrad class dispersion, m/s
+        const float dispZ = nextRandomFloat() * 0.8f;
+        const Core::Math::Vec3 vMuzzleBody{
+            Gun::MUZZLE_VELOCITY_MS, vLateral + static_cast<double>(dispY),
+            vVertical + static_cast<double>(dispZ)};
+        const Core::Math::Vec3 ownVelW = playerSim.attitude.rotate(playerSim.body_velocity);
+        round.vel = playerSim.attitude.rotate(playerSim.body_velocity + vMuzzleBody);
+        // Sub-tick offset: the round left the muzzle `age` seconds after the tick start, so
+        // the aircraft (and muzzle) has moved by ownVel*age and the round has not flown yet.
+        round.pos = playerSim.ned_position + ownVelW * age + playerSim.attitude.rotate(muzzleBody);
+        round.lifetime = 0.0f;
+        round.age = age; // time into the current tick at which flight starts
+        round.active = true;
+        break;
     }
 }
 
@@ -86,47 +80,49 @@ void WeaponsSystem::step(
     bool triggerHeld,
     const Core::Math::SimulationState& playerSim
 ) noexcept {
-    m_fireTimer -= dt;
     m_isFiring = false;
     m_recoilForceN = 0.0f;
 
-    // Cannon trigger firing
+    // 3. Target drone first, so the rounds sweep against the drone's motion over this tick.
+    m_dronePrev = m_drone.pos;
+    stepDrone(dt, playerSim);
+
+    // Cannon: m_fireTimer is the time from tick start to the next shot (6000 rpm = 1.2 rounds
+    // per 120 Hz tick). Several shots can fall in one tick; each gets its own sub-tick offset.
     if (triggerHeld && m_ammoCount > 0) {
-        if (m_fireTimer <= 0.0) {
-            spawnTracer(playerSim);
+        while (m_ammoCount > 0 && m_fireTimer < dt) {
+            spawnTracer(playerSim, std::max(0.0, m_fireTimer));
             m_ammoCount--;
-            m_fireTimer = 0.060; // 1000 rounds/min
+            m_fireTimer += Gun::SHOT_INTERVAL_S;
             m_isFiring = true;
             m_recoilForceN = 1850.0f;
         }
     }
+    m_fireTimer = std::max(0.0, m_fireTimer - dt);
 
-    // 1. Advance Ballistics for Active Tracers
+    // 1. Advance rounds and sweep them against the drone hitbox.
     for (auto& round : m_tracers) {
         if (!round.active) continue;
-
-        round.lifetime += static_cast<float>(dt);
-        if (round.lifetime > 3.2f || round.pos.z > 0.0) { // Time-out or ground hit
+        const double t0 = round.age;       // time within this tick the round starts flying
+        const double h = dt - t0;
+        round.age = 0.0;
+        round.lifetime += static_cast<float>(h);
+        const Core::Math::Vec3 p0 = round.pos;
+        Gun::step(round.pos, round.vel, h);
+        if (round.lifetime > 4.0f || round.pos.z > 0.0 || round.vel.length() < ROUND_MIN_SPEED) {
             round.active = false;
             continue;
         }
-
-        double speed = round.vel.length();
-        Core::Math::Vec3 dragAccel = round.vel * (-DRAG_COEFF_BALLISTIC * speed);
-        Core::Math::Vec3 gravityAccel{0.0, 0.0, G_ACCEL};
-
-        round.vel += (dragAccel + gravityAccel) * dt;
-        round.pos += round.vel * dt;
-
-        // Bounding-sphere collision test against Target Drone
         if (!m_drone.isDestroyed) {
-            Core::Math::Vec3 diff = round.pos - m_drone.pos;
-            if (diff.lengthSq() < (DRONE_COLLISION_RADIUS * DRONE_COLLISION_RADIUS)) {
+            Hitbox box;
+            box.attitude = m_drone.attitude;
+            const Core::Math::Vec3 c0 = m_dronePrev + (m_drone.pos - m_dronePrev) * (t0 / dt);
+            double tHit = 0.0;
+            if (sweptRoundVsBox(p0, round.pos, c0, m_drone.pos, box, tHit)) {
                 round.active = false;
                 m_drone.health -= 25.0f;
                 m_drone.hitFlashTimer = 0.25f;
                 m_drone.hitsScored++;
-
                 if (m_drone.health <= 0.0f) {
                     m_drone.isDestroyed = true;
                     m_drone.kills++;
@@ -148,8 +144,9 @@ void WeaponsSystem::step(
         p.vel += Core::Math::Vec3{0.0, 0.0, G_ACCEL * 0.4} * dt;
         p.pos += p.vel * dt;
     }
+}
 
-    // 3. Target Drone AI & Dynamics
+void WeaponsSystem::stepDrone(double dt, const Core::Math::SimulationState& playerSim) noexcept {
     if (m_drone.isDestroyed) {
         m_drone.respawnTimer -= static_cast<float>(dt);
         if (m_drone.respawnTimer <= 0.0f) {
@@ -262,4 +259,4 @@ WeaponsRenderSnapshot WeaponsSystem::getSnapshot() const noexcept {
     return snap;
 }
 
-} // namespace Combat
+} // namespace Weapons

@@ -28,6 +28,7 @@ add_executable(harddeck_tests
     test_hud_symbology.cpp
     test_caution_panel.cpp
     test_head_look.cpp
+    test_gun_ballistics.cpp
 )
 target_link_libraries(harddeck_tests PRIVATE harddeck_sim harddeck_input Catch2::Catch2WithMain)
 

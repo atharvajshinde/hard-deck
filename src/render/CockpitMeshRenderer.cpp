@@ -536,7 +536,7 @@ inline void addLabel3D(
 void CockpitMeshRenderer::renderCockpitAndInstruments(
     const Core::Math::SimulationState& sim,
     const Systems::Avionics::CockpitPanelSnapshot& panel,
-    const Combat::WeaponsRenderSnapshot& weapons,
+    const Weapons::WeaponsRenderSnapshot& weapons,
     const HeadLook& look,
     float aspect,
     const FlightHudTelemetry& hud,
@@ -698,7 +698,7 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
 
     // 5. FIFTH DRAW PASS: 20mm Tracer Rounds (Glowing Additive Billboard Streaks, Zero Heap Allocation)
     if (weapons.activeTracerCount > 0) {
-        std::array<float, Combat::MAX_TRACERS * 6 * 7> tracerVertData;
+        std::array<float, Weapons::MAX_TRACERS * 6 * 7> tracerVertData;
         size_t vIdx = 0;
 
         for (size_t i = 0; i < weapons.activeTracerCount && (vIdx + 42) <= tracerVertData.size(); ++i) {
@@ -769,7 +769,7 @@ void CockpitMeshRenderer::renderCockpitAndInstruments(
 
     // 5b. Explosion Fireball & Spark Particles
     if (weapons.activeParticleCount > 0) {
-        std::array<float, Combat::MAX_EXPLOSION_PARTICLES * 6 * 7> particleVertData;
+        std::array<float, Weapons::MAX_EXPLOSION_PARTICLES * 6 * 7> particleVertData;
         size_t pIdx = 0;
 
         for (size_t i = 0; i < weapons.activeParticleCount && (pIdx + 42) <= particleVertData.size(); ++i) {
