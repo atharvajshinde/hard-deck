@@ -101,6 +101,7 @@ add_custom_command(
 add_executable(harddeck
     src/main.cpp
     src/render/GLContext.cpp
+    src/render/GpuTimer.cpp
     src/render/CockpitMeshRenderer.cpp
     src/render/HudRenderer.cpp
     src/render/ShaderLibrary.cpp
@@ -116,6 +117,17 @@ target_link_libraries(harddeck PRIVATE
 
 # M1b input layer (src/input): harddeck_input + harddeck_input_sdl
 add_subdirectory(src/input)
+
+# ---------------------------------------------------------------------------
+# Install: bin/harddeck, bin/harddeck_launcher, share/harddeck/data, desktop entry, icon
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+install(TARGETS harddeck RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY data/ DESTINATION ${CMAKE_INSTALL_DATADIR}/harddeck/data)
+install(FILES packaging/harddeck.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES packaging/harddeck.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES packaging/harddeck.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 
 if(HARDDECK_BUILD_LAUNCHER)
     add_subdirectory(launcher)

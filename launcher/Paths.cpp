@@ -25,6 +25,7 @@ QString missionsDir(const QString& override) {
     candidates << exe + "/../../../data/missions"  // build/<preset>/launcher
                << exe + "/../../data/missions"
                << exe + "/../data/missions"
+               << exe + "/../share/harddeck/data/missions"
                << exe + "/../share/harddeck/missions"
                << dataDir() + "/missions";
     for (const QString& c : candidates) {

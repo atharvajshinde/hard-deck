@@ -27,3 +27,5 @@ target_link_libraries(harddeck_launcher PRIVATE
     Qt6::Gui
 )
 
+
+install(TARGETS harddeck_launcher RUNTIME DESTINATION bin)

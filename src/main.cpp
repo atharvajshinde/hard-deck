@@ -8,6 +8,7 @@
 #include "input/SimFrameAdapter.hpp"
 #include "audio/SimAudio.hpp"
 #include "render/GLContext.hpp"
+#include "render/GpuTimer.hpp"
 #include "render/CockpitMeshRenderer.hpp"
 #include "render/HeadLook.hpp"
 #include "avionics/CautionPanel.hpp"
@@ -132,6 +133,7 @@ void printUsage() {
         "  --throttle=0..1                         Initial throttle (default: trimmed)\n"
         "  --pitot-heat=0|1 --cold-dark=0|1        Systems configuration\n"
         "  --width=PX --height=PX                  Window size (default 1920x1080)\n"
+        "  --perf                                  GPU/CPU frame times in the window title and on stdout\n"
         "  --pin-cores                             Pin the sim thread to core 0\n"
         "  --shader-dir=DIR                        Load GLSL from DIR instead of embedded copies\n"
         "  --view-yaw=DEG --view-pitch=DEG         Initial free-look head angles\n"
@@ -152,6 +154,7 @@ int main(int argc, char* argv[]) {
     double exitAtSimTime = -1.0;
     Sim::InputScript script = Sim::InputScript::None;
     bool headless = false;
+    bool showPerf = false;
     double headlessDuration = 60.0;
     std::string headlessLog{};
     std::string recordPath{};
@@ -181,6 +184,8 @@ int main(int argc, char* argv[]) {
                 exitAfterFrames = std::stoi(std::string(arg.substr(13)));
             } else if (arg.rfind("--exit-at-time=", 0) == 0) {
                 exitAtSimTime = std::stod(std::string(arg.substr(15)));
+            } else if (arg == "--perf") {
+                showPerf = true;
             } else if (arg == "--fire-test") {
                 script = Sim::InputScript::Fire;
             } else if (arg == "--climb-test") {
@@ -271,6 +276,12 @@ int main(int argc, char* argv[]) {
     if (!renderer.initialize()) {
         return 1;
     }
+
+    Render::GpuTimer gpuTimer{};
+    if (showPerf) (void)gpuTimer.initialize();
+    double lastPerfTime = Sim::SimThread::monotonicSeconds();
+    double perfAccum = 0.0;
+    int perfFrames = 0;
 
     Systems::Audio::SimAudio audio{};
     if (!audio.initialize()) {
@@ -370,6 +381,7 @@ int main(int argc, char* argv[]) {
         audio.updateTelemetry(audioTelem);
 
         glCtx.beginFrameReverseZ();
+        if (showPerf) gpuTimer.begin();
         const float aspect = static_cast<float>(glCtx.getWidth()) / static_cast<float>(glCtx.getHeight());
 
         Render::FlightHudTelemetry hudTelem{};
@@ -412,6 +424,21 @@ int main(int argc, char* argv[]) {
 
         renderer.renderCockpitAndInstruments(renderSim, panelSnapshot, weaponsSnap, look, aspect, hudTelem,
                                              *hudFrame, cautions);
+        if (showPerf) {
+            gpuTimer.end();
+            const double now = Sim::SimThread::monotonicSeconds();
+            perfAccum += now - lastPerfTime;
+            lastPerfTime = now;
+            if (++perfFrames >= 60) {
+                char title[128];
+                std::snprintf(title, sizeof title, "Hard Deck | %.1f fps | frame %.2f ms | GPU %.2f ms",
+                              perfFrames / perfAccum, 1000.0 * perfAccum / perfFrames, gpuTimer.smoothedMs());
+                SDL_SetWindowTitle(glCtx.getWindow(), title);
+                std::printf("perf: %s\n", title);
+                perfAccum = 0.0;
+                perfFrames = 0;
+            }
+        }
 
         frameCount++;
         const bool exitByTime = exitAtSimTime >= 0.0 && renderSim.sim_time >= exitAtSimTime;
