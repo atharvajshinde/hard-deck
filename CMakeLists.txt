@@ -88,6 +88,9 @@ target_link_libraries(harddeck PRIVATE
     PkgConfig::EPOXY
 )
 
+# M1b input layer (src/input): harddeck_input + harddeck_input_sdl
+add_subdirectory(src/input)
+
 if(HARDDECK_BUILD_LAUNCHER)
     add_subdirectory(launcher)
 endif()

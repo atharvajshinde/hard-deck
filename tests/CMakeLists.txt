@@ -13,11 +13,19 @@ add_executable(harddeck_tests
     test_math.cpp
     test_concurrency.cpp
     test_instruments.cpp
+    test_input_curve.cpp
+    test_input_bindings.cpp
+    test_input_mapper.cpp
 )
-target_link_libraries(harddeck_tests PRIVATE harddeck_sim Catch2::Catch2WithMain)
+target_link_libraries(harddeck_tests PRIVATE harddeck_sim harddeck_input Catch2::Catch2WithMain)
+
+# SDL device layer smoke test: separate exe so harddeck_tests stays SDL-free.
+add_executable(harddeck_input_sdl_tests test_input_sdl.cpp)
+target_link_libraries(harddeck_input_sdl_tests PRIVATE harddeck_input_sdl Catch2::Catch2WithMain)
 
 include(Catch)
 catch_discover_tests(harddeck_tests)
+catch_discover_tests(harddeck_input_sdl_tests PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
 
 # --- Headless end-to-end checks on the real game binary -------------------------------
 add_test(NAME headless_smoke
