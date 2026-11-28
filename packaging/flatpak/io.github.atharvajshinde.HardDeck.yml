@@ -1,0 +1,49 @@
+# Build:  flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.atharvajshinde.HardDeck.yml
+# Needs:  flatpak install flathub org.kde.Platform//6.8 org.kde.Sdk//6.8
+# The KDE runtime provides Qt6 and SDL3 is built below (not yet in the runtime).
+app-id: io.github.atharvajshinde.HardDeck
+runtime: org.kde.Platform
+runtime-version: '6.8'
+sdk: org.kde.Sdk
+command: harddeck_launcher
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=all          # GPU and joystick/HOTAS (/dev/input)
+  - --filesystem=xdg-data/harddeck:create
+modules:
+  - name: sdl3
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DSDL_TESTS=OFF
+      - -DSDL_INSTALL_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://github.com/libsdl-org/SDL/releases/download/release-3.2.10/SDL3-3.2.10.tar.gz
+        sha256: 0  # TODO: replace with the real checksum (flatpak-builder prints it on mismatch)
+  - name: libepoxy
+    buildsystem: meson
+    config-opts: [-Dtests=false, -Degl=yes, -Dglx=yes, -Dx11=true]
+    sources:
+      - type: archive
+        url: https://github.com/anholt/libepoxy/archive/refs/tags/1.5.10.tar.gz
+        sha256: 0  # TODO: replace with the real checksum
+  - name: harddeck
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DHARDDECK_BUILD_TESTS=OFF
+    build-options:
+      build-args: [--share=network]   # nlohmann_json is fetched by CMake; vendor it for Flathub
+    post-install:
+      - mv /app/share/applications/harddeck.desktop /app/share/applications/io.github.atharvajshinde.HardDeck.desktop
+      - sed -i 's/^Icon=.*/Icon=io.github.atharvajshinde.HardDeck/' /app/share/applications/io.github.atharvajshinde.HardDeck.desktop
+      - mv /app/share/icons/hicolor/scalable/apps/harddeck.svg /app/share/icons/hicolor/scalable/apps/io.github.atharvajshinde.HardDeck.svg
+      - mv /app/share/metainfo/harddeck.metainfo.xml /app/share/metainfo/io.github.atharvajshinde.HardDeck.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        skip: [build, .worktrees, .git]

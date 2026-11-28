@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.atharvajshinde.HardDeck</id>
+  <name>Hard Deck</name>
+  <summary>F-16-class combat flight simulator</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description><p>Single-player F-16-class combat flight game with a 6-DOF flight model, HUD and cockpit.</p></description>
+  <launchable type="desktop-id">harddeck.desktop</launchable>
+  <releases><release version="0.1.0" date="2026-11-28"/></releases>
+</component>

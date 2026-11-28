@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hard Deck
+Comment=F-16-class combat flight simulator
+Exec=harddeck_launcher
+Icon=harddeck
+Terminal=false
+Categories=Game;Simulation;
+Keywords=flight;simulator;f16;combat;

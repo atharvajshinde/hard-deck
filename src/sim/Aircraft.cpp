@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <string>
 
 namespace Sim {
 
@@ -138,9 +140,24 @@ SurfaceCommand Flcs::step(double dt, const PilotInputFrame& in, const Simulation
 
 // ------------------------------------------------------------------------------------------
 
+// Data directory: $HARDDECK_DATA, else <exe>/../share/harddeck/data (installed / AppImage),
+// else the source-tree path baked in at configure time.
+static std::string resolveDataDir() {
+    if (const char* env = std::getenv("HARDDECK_DATA"); env && *env) return env;
+    std::error_code ec;
+    const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec) {
+        const auto installed = exe.parent_path().parent_path() / "share" / "harddeck" / "data";
+        if (std::filesystem::exists(installed / "aircraft" / "f16c" / "aero.json", ec)) return installed.string();
+    }
+    return HARDDECK_DATA_DIR;
+}
+
 const Fdm::AeroModel& Aircraft::aeroModel() {
     static const Fdm::AeroModel model = [] {
-        const char* path = HARDDECK_DATA_DIR "/aircraft/f16c/aero.json";
+        static const std::string dataDir = resolveDataDir();
+        const std::string pathStr = dataDir + "/aircraft/f16c/aero.json";
+        const char* path = pathStr.c_str();
         try {
             return Fdm::AeroModel(Fdm::loadAeroData(path));
         } catch (const std::exception& e) {
